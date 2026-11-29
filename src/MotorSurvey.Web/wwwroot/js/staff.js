@@ -113,7 +113,7 @@
     let r; try { r = await api('/claims/' + encodeURIComponent(no)); } catch (e) { D.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
     const c = r.summary, v = r.vehicle;
     const btns = [
-      r.reportUrl ? `<a class="btn p" href="${esc(r.reportUrl)}" target="_blank" rel="noopener">Open report</a><a class="btn" href="${esc(r.reportUrl)}&download=true">Download</a>` : '',
+      r.reportUrl ? `<a class="btn p" href="${esc(r.reportUrl)}" target="_blank" rel="noopener">Open report</a><a class="btn" href="${esc(r.reportUrl)}&download=true">Download</a><a class="btn" href="${esc(r.reportUrl)}&lang=ar" target="_blank" rel="noopener">Arabic copy</a>` : '',
       c.status === 'Filed' && c.flagged && !c.reviewed ? '<button class="y" id="rev">Mark reviewed</button>' : '',
       c.status === 'ErpFailed' ? '<button class="y" id="retry">Retry ERP upload</button>' : '',
       !['Filed', 'ErpFailed'].includes(c.status) ? '<button id="resend">New link</button>' : '',
@@ -122,7 +122,7 @@
     D.innerHTML = `<div class="stack"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${esc(c.claimNo)}</h2><span class="note">${esc(c.policyNo)} · ${esc(c.customerName)} · handler ${esc(c.handler)}</span></div>${statusPill(c)}</div>
       <div class="row">${btns}</div><pre id="payload" class="hide"></pre>
       ${c.erpError ? `<p class="err">ERP: ${esc(c.erpError)}</p>` : ''}${c.erpRef ? `<p class="note">ERP reference: ${esc(c.erpRef)} · filed ${fmt(c.filedAt)}</p>` : ''}
-      ${r.dispute ? `<div class="banner-r"><b>Customer requested a manual review</b> · ${fmt(r.dispute.at)}<br>${esc(r.dispute.reasons.join('; ') || '—')}${r.dispute.note ? `<br><span style="white-space:pre-wrap">“${esc(r.dispute.note)}”</span>` : ''}${r.uwNotice ? `<br><span class="note">${esc(r.uwNotice)}</span>` : ''}</div>` : ''}
+      ${r.dispute ? `<div class="banner-r"><b>Customer requested a manual review</b> · ${fmt(r.dispute.at)}<br>${esc(r.dispute.reasons.join('; ') || '—')}${r.dispute.note ? `<br><span style="white-space:pre-wrap">“${esc(r.dispute.note)}”</span>` : ''}${r.uwNotice ? `<br><span class="note">UW: ${esc(r.uwNotice)}</span>` : ''}${r.customerNotice ? `<br><span class="note">Customer: ${esc(r.customerNotice)}</span>` : ''}</div>` : ''}
       ${r.aiMessage ? `<p class="pill r" style="white-space:normal">${esc(r.aiMessage)}</p>` : ''}
       ${r.aiReview ? `<div class="card ai-${esc(r.aiReview.recommendation)}"><div class="row" style="justify-content:space-between"><h3 style="margin:0">AI review</h3>${recPill(r.aiReview.recommendation)}</div>
         <p style="margin:8px 0">${esc(r.aiReview.summary)}</p>${r.aiReview.reasons.length ? `<ul style="margin:0;padding-inline-start:18px">${r.aiReview.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}

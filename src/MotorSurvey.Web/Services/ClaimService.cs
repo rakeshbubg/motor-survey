@@ -177,7 +177,7 @@ public sealed class ClaimService(
                 {
                     Type = d.Type, Part = d.Part, Confidence = Math.Round(d.Confidence, 3), PhotoId = p.Id, PhotoLabel = p.Label,
                     Severity = d.Severity is "Low" or "Medium" or "High" ? d.Severity : SeverityRules.For(d.Type, d.W * d.H),
-                    Box = d.W > 0 ? [d.X, d.Y, d.W, d.H] : null, Note = d.Note,
+                    Box = d.W > 0 ? [d.X, d.Y, d.W, d.H] : null, Note = d.Note, PartAr = d.PartAr, NoteAr = d.NoteAr,
                     NeedsReview = d.Confidence < _o.ReviewConfidence,
                 }));
             }
@@ -349,6 +349,7 @@ public sealed class ClaimService(
             c.Checks.Insert(0, new(false, "Customer requested a manual review: " + string.Join("; ", reasons.Count > 0 ? reasons : ["see note"])));
         }
         else c.Dispute = null;
+        if (req.Language is "ar" or "en") c.Language = req.Language;
 
         c.SignaturePath = await files.SaveAsync(c.ClaimNo, "signature.png", new MemoryStream(sig), ct);
         c.SignedAt = Now;
@@ -362,19 +363,21 @@ public sealed class ClaimService(
         {
             var console = $"{(string.IsNullOrWhiteSpace(_o.PublicBaseUrl) ? baseUrl : _o.PublicBaseUrl).TrimEnd('/')}/#records";
             c.UwNotice = await uw.SendReviewRequestAsync(c, files.FullPath(c.ReportPath), console, ct);
+            var copy = await files.SaveAsync(c.ClaimNo, "report-customer.html", new MemoryStream(Encoding.UTF8.GetBytes(reports.Render(c, embedImages: true, forCustomer: true, lang: c.Language))), ct);
+            c.CustomerNotice = await uw.SendCustomerReviewReceiptAsync(c, files.FullPath(copy), ct);
             await store.SaveAsync(c, ct);
         }
         return c;
     }
 
     /// <summary>The customer's copy of the report: a draft before signing, the signed copy for 7 days after.</summary>
-    public async Task<string> CustomerReportAsync(string token, CancellationToken ct)
+    public async Task<string> CustomerReportAsync(string token, string? lang, CancellationToken ct)
     {
         var c = await store.FindByTokenAsync(token, ct) ?? throw new AppError(404, "link-invalid");
         var signed = c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed;
         if (signed ? Now > (c.SignedAt ?? Now).AddDays(7) : Now >= c.ExpiresAt) throw new AppError(410, "link-expired");
         if (!signed && c.Status != ClaimStatus.ReadyToSign) throw new AppError(409, "The report is not ready yet");
-        return reports.Render(c, embedImages: true, forCustomer: true);
+        return reports.Render(c, embedImages: true, forCustomer: true, lang: lang is "ar" or "en" ? lang : c.Language);
     }
 
     public async Task<Claim> RetryErpAsync(string claimNo, CancellationToken ct)
@@ -454,7 +457,7 @@ public sealed class ClaimService(
 
 public sealed record NewClaimRequest(string PolicyNo, string? ClaimNo, DateOnly? IncidentDate, string? Handler, string? Channel);
 public sealed record ConsentRequest(bool Agree, double? Lat, double? Lng, double? Acc, string? Language);
-public sealed record SignRequest(bool Agree, string? SignaturePng, DisputeRequest? Dispute = null);
+public sealed record SignRequest(bool Agree, string? SignaturePng, DisputeRequest? Dispute = null, string? Language = null);
 public sealed record DisputeRequest(List<string>? Reasons, string? Note);
 public sealed record PhotoUpload(string Slot, Stream Data, long Length, double? Lat, double? Lng, double? Acc,
     DateTimeOffset? CapturedAt, bool Live, string? QualityIssues, bool QualityOverride, string? Place = null);

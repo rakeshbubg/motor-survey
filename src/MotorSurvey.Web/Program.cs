@@ -84,6 +84,18 @@ app.Use(async (ctx, next) =>
         await ctx.Response.WriteAsJsonAsync(new { error = e.Message });
     }
 });
+// Pages are sent with "?v=<start time>" on every script and style link, so after each update every browser
+// (including customers' phones) loads the new scripts instead of an old copy it kept.
+var assetVersion = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+string Page(string file) => System.Text.RegularExpressions.Regex.Replace(
+    File.ReadAllText(Path.Combine(app.Environment.WebRootPath, file)), "(href|src)=\"(/(?:css|js)/[^\"?]+)\"", "$1=\"$2?v=" + assetVersion + "\"");
+IResult PageResult(HttpContext ctx, string file)
+{
+    ctx.Response.Headers.CacheControl = "no-store";
+    return Results.Content(Page(file), "text/html; charset=utf-8");
+}
+app.MapGet("/", (HttpContext ctx) => PageResult(ctx, "index.html"));
+app.MapGet("/index.html", (HttpContext ctx) => PageResult(ctx, "index.html"));
 app.UseDefaultFiles();
 // Pages, styles and scripts: browsers must re-check on every load (cheap 304 when unchanged), so an update shows at once.
 // The big TensorFlow/COCO libraries in /lib rarely change and stay cached for a week.
@@ -106,7 +118,7 @@ string BaseUrl(HttpRequest r) => $"{r.Scheme}://{r.Host}";
 string? Url(string? path, string key, string claimNo, string id) => path == null ? null : $"/api/staff/claims/{Uri.EscapeDataString(claimNo)}/files/{id}?k={Uri.EscapeDataString(key)}";
 
 // ---------- client survey (link holder) ----------
-app.MapGet("/s/{token}", (IWebHostEnvironment env) => Results.File(Path.Combine(env.WebRootPath, "survey.html"), "text/html"));
+app.MapGet("/s/{token}", (HttpContext ctx) => PageResult(ctx, "survey.html"));
 
 var s = app.MapGroup("/api/survey/{token}").RequireRateLimiting("survey");
 object ClientView(Claim c, SurveyOptions o) => new
@@ -142,12 +154,12 @@ s.MapPost("/sign", async (string token, SignRequest req, HttpRequest http, Claim
     return Results.Ok(new { c.ClaimNo, c.Status, c.ReportHash, c.Handler, c.Flagged, filed = c.Status == ClaimStatus.Filed, disputed = c.Dispute != null });
 });
 // customer's copy of the report: draft before signing, signed copy for 7 days after
-s.MapGet("/report", async (string token, bool? download, ClaimService svc, CancellationToken ct) =>
+s.MapGet("/report", async (string token, bool? download, string? lang, ClaimService svc, CancellationToken ct) =>
 {
-    var html = await svc.CustomerReportAsync(token, ct);
+    var html = await svc.CustomerReportAsync(token, lang, ct);
     var bytes = System.Text.Encoding.UTF8.GetBytes(html);
     var no = (await svc.FindByTokenAsync(token, ct))?.ClaimNo ?? "survey";
-    return Results.File(bytes, "text/html; charset=utf-8", download == true ? $"survey-report-{no}.html" : null);
+    return Results.File(bytes, "text/html; charset=utf-8", download == true ? $"survey-report-{no}{(lang == "ar" ? "-ar" : "")}.html" : null);
 });
 
 // ---------- staff: claims desk + UW (header X-Staff-Key or ?k=) ----------
@@ -190,7 +202,7 @@ staff.MapGet("/claims/{no}", async (string no, HttpRequest http, ClaimService sv
     return Results.Ok(new
     {
         summary = Summary(c), c.Vehicle, c.IncidentDate, c.Findings, c.Checks, c.AiMessage, c.AiReview, c.DetectorName, c.ConsentAt, c.SignedAt, c.ReportHash, c.ErpError, c.ReviewNote,
-        c.Dispute, c.UwNotice,
+        c.Dispute, c.UwNotice, c.CustomerNotice,
         photos = c.Photos.Select(p => new { p.Id, p.Label, p.ReceivedAt, p.Location, p.Place, p.LiveCamera, p.Quality, p.QualityOverride, url = Url(p.Path, key, c.ClaimNo, p.Id),
             mapLink = p.Location is { } g ? ReportRenderer.MapLink(g) : null }),
         map = ReportRenderer.Map(c.Photos.Where(p => p.Location != null).Select(p => p.Location!)) is { } m ? new { m.Embed, m.Link, spread = Math.Round(m.SpreadM) } : null,
@@ -212,10 +224,12 @@ staff.MapGet("/claims/{no}/files/{id}", async (string no, string id, ClaimServic
     var p = c.Photos.FirstOrDefault(x => x.Id == id);
     return p == null ? Results.NotFound() : Results.File(files.FullPath(p.Path), p.ContentType);
 });
-staff.MapGet("/claims/{no}/report", async (string no, bool? download, ClaimService svc, IFileStore files, CancellationToken ct) =>
+staff.MapGet("/claims/{no}/report", async (string no, bool? download, string? lang, ClaimService svc, IFileStore files, ReportRenderer reports, CancellationToken ct) =>
 {
     var c = await svc.Required(no, ct);
     if (c.ReportPath == null) return Results.NotFound();
+    if (lang == "ar")   // Arabic customer copy, e.g. to print or send to the customer
+        return Results.File(System.Text.Encoding.UTF8.GetBytes(reports.Render(c, embedImages: true, forCustomer: true, lang: "ar")), "text/html; charset=utf-8", download == true ? $"survey-{c.ClaimNo}-ar.html" : null);
     return Results.File(files.FullPath(c.ReportPath), "text/html; charset=utf-8", download == true ? $"survey-{c.ClaimNo}.html" : null);
 });
 staff.MapGet("/claims/{no}/payload", async (string no, ClaimService svc, CancellationToken ct) => Results.Ok(svc.Payload(await svc.Required(no, ct))));

@@ -50,6 +50,8 @@ public sealed class Claim
     public CustomerDispute? Dispute { get; set; }
     /// <summary>Delivery note of the manual-review email to UW.</summary>
     public string? UwNotice { get; set; }
+    /// <summary>Delivery note of the confirmation email to the customer.</summary>
+    public string? CustomerNotice { get; set; }
     /// <summary>Comparison with photos from an earlier claim on the same vehicle (internal).</summary>
     public Comparison? Comparison { get; set; }
 
@@ -103,6 +105,9 @@ public sealed class Finding
     public float[]? Box { get; set; }             // x, y, w, h as fractions of the image
     public bool NeedsReview { get; set; }
     public string? Note { get; set; }
+    /// <summary>Arabic part name and note from the AI, for the Arabic report.</summary>
+    public string? PartAr { get; set; }
+    public string? NoteAr { get; set; }
 }
 
 public sealed record EvidenceCheck(bool? Ok, string Text);

@@ -20,6 +20,8 @@ public interface IUwNotifier
 {
     /// <summary>Returns a short delivery note (never throws).</summary>
     Task<string> SendReviewRequestAsync(Claim c, string reportFullPath, string consoleUrl, CancellationToken ct);
+    /// <summary>Confirms to the customer that their manual-review request was received, with their copy of the report.</summary>
+    Task<string> SendCustomerReviewReceiptAsync(Claim c, string customerReportFullPath, CancellationToken ct);
 }
 
 /// <summary>Gmail: smtp.gmail.com, port 587, your Gmail address and a Google "App password" (needs 2-Step Verification).</summary>
@@ -51,6 +53,50 @@ public sealed class TwilioOptions
 public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactory http, ILogger<LinkSender> log) : ILinkSender, IUwNotifier
 {
     private readonly MessagingOptions _o = opt.Value;
+
+    public async Task<string> SendCustomerReviewReceiptAsync(Claim c, string customerReportFullPath, CancellationToken ct)
+    {
+        var e = _o.Email;
+        if (!e.IsConfigured) return "Customer email not sent (email not configured)";
+        if (string.IsNullOrWhiteSpace(c.Email)) return "Customer email not sent (no address on the policy)";
+        try
+        {
+            static string H(string? x) => WebUtility.HtmlEncode(x ?? "");
+            var d = c.Dispute;
+            var body = $"""
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#111;line-height:1.5">
+<h2 style="margin:0 0 12px">ILAF Takaful — manual review requested</h2>
+<p>Dear {H(c.CustomerName)},</p>
+<p>We received your signed survey for claim <b>{H(c.ClaimNo)}</b> and your request for a manual review.
+Our Underwriting team will check your photos and contact you.</p>
+<p style="background:#f3f3ef;padding:10px 12px;border-radius:8px"><b>What you told us:</b> {H(string.Join("; ", d?.Reasons ?? []))}{(string.IsNullOrWhiteSpace(d?.Note) ? "" : $"<br>“{H(d!.Note)}”")}</p>
+<p>Your copy of the report is attached. Open it in a browser; you can print it or save it as PDF.</p>
+<hr style="border:0;border-top:1px solid #ddd;margin:22px 0">
+<div dir="rtl" style="text-align:right">
+<p>عزيزي/عزيزتي {H(c.CustomerName)}،</p>
+<p>استلمنا المعاينة الموقّعة للمطالبة رقم <b>{H(c.ClaimNo)}</b> وطلبك للمراجعة اليدوية. سيراجع فريق الاكتتاب صورك ويتواصل معك. نسختك من التقرير مرفقة بهذه الرسالة.</p>
+</div>
+<p style="color:#888;font-size:12px;margin-top:24px">— ILAF Takaful Claims · Uni claims</p>
+</div>
+""";
+            using var mail = new MailMessage
+            {
+                From = new MailAddress(e.User, e.FromName),
+                Subject = $"Manual review requested — claim {c.ClaimNo} | طلب مراجعة يدوية — المطالبة {c.ClaimNo}",
+                Body = body, IsBodyHtml = true, BodyEncoding = Encoding.UTF8, SubjectEncoding = Encoding.UTF8,
+            };
+            mail.To.Add(new MailAddress(c.Email, c.CustomerName));
+            if (File.Exists(customerReportFullPath)) mail.Attachments.Add(new Attachment(customerReportFullPath, "text/html") { Name = $"survey-report-{c.ClaimNo}.html" });
+            using var smtp = new SmtpClient(e.Host, e.Port) { EnableSsl = e.UseSsl, Credentials = new NetworkCredential(e.User, e.Password), Timeout = 60000 };
+            await smtp.SendMailAsync(mail, ct);
+            return $"Confirmation emailed to customer ({c.Email})";
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "Customer review email failed for {Claim}", c.ClaimNo);
+            return "Customer email failed: " + Short(ex.GetBaseException().Message);
+        }
+    }
 
     public async Task<string> SendReviewRequestAsync(Claim c, string reportFullPath, string consoleUrl, CancellationToken ct)
     {

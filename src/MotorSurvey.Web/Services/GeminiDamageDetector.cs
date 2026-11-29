@@ -68,7 +68,7 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
                 float B(int k) => box is { Count: 4 } ? Math.Clamp(Float(box[k]), 0, 1) : 0;
                 var type = Str(f["type"]) switch { "Scratch" => "Scratch", "Minor dent" => "Minor dent", "Dent" => "Dent", _ => "Other" };
                 return new DetectedDamage(type, Str(f["part"]) is { Length: > 0 } part ? part : photos[i].Slot.Label,
-                    Math.Clamp(Float(f["confidence"]), 0, 1), B(0), B(1), B(2), B(3), Str(f["severity"]), Str(f["note"]));
+                    Math.Clamp(Float(f["confidence"]), 0, 1), B(0), B(1), B(2), B(3), Str(f["severity"]), Str(f["note"]), Null(Str(f["part_ar"])), Null(Str(f["note_ar"])));
             }).ToList();
             results.Add(new DetectionResult(dmg, Null(Str(p["plate"])), Null(Str(p["vin"])), Null(Str(p["odometer"])), Null(Str(p["issue"]))));
         }
@@ -179,7 +179,7 @@ Each photo has a dark band at the bottom with the capture date, time, GPS and cl
 Insured vehicle on the policy: {{c.Make}} {{c.Model}} {{(c.Year > 0 ? c.Year.ToString(CultureInfo.InvariantCulture) : "")}}, colour {{c.Colour}}, plate {{c.PlateNo}}. Incident date: {{c.IncidentDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "unknown"}}.
 For every photo:
 - List each visible exterior fault. "type" must be one of: "Scratch", "Minor dent", "Dent", "Other" (Other = cracked or broken lamp, glass crack, paint chip, bumper misalignment, tyre damage, missing part; say what in "note").
-- "part": the vehicle part, e.g. "Front bumper, left side", "Front-left door".
+- "part": the vehicle part, e.g. "Front bumper, left side", "Front-left door". Also "part_ar": the same in Arabic as used in Kuwait (e.g. "الصدام الأمامي، الجهة اليسرى"), and "note_ar": the note in Arabic ("" if no note).
 - "severity": "Low" (cosmetic, polish or touch-up), "Medium" (panel repair and paint), "High" (part replacement likely).
 - "confidence": 0 to 1. Only report what you can actually see; normal reflections, dirt and shadows are not damage.
 - "box": [x, y, w, h] around the damage as fractions (0-1) of the image width/height.
@@ -194,7 +194,7 @@ Then write a "review" for the underwriter (the customer never sees it):
 - "reasons": short bullet reasons for the recommendation. "confidence": 0 to 1.
 Do not estimate repair costs.
 Reply with only JSON:
-{"photos":[{"n":1,"findings":[{"type":"Scratch","part":"Front bumper, left side","severity":"Low","confidence":0.82,"box":[0.1,0.5,0.2,0.1],"note":""}],"plate":"","vin":"","odometer":"","issue":""}],
+{"photos":[{"n":1,"findings":[{"type":"Scratch","part":"Front bumper, left side","severity":"Low","confidence":0.82,"box":[0.1,0.5,0.2,0.1],"note":"","part_ar":"الصدام الأمامي، الجهة اليسرى","note_ar":""}],"plate":"","vin":"","odometer":"","issue":""}],
  "review":{"recommendation":"Approve","summary":"","reasons":[""],"confidence":0.8} }
 """;
 

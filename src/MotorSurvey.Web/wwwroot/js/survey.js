@@ -410,7 +410,20 @@
   }
 
   // ---------- review & sign ----------
-  const reportUrl = dl => `/api/survey/${encodeURIComponent(token)}/report${dl ? '?download=true' : ''}`;
+  let reportLang = null;   // report language chosen by the customer (defaults to the screen language)
+  const rLang = () => reportLang || lang;
+  const reportUrl = (dl, l = rLang()) => `/api/survey/${encodeURIComponent(token)}/report?lang=${l}${dl ? '&download=true' : ''}`;
+  function langPick() {
+    return `<div class="seg" role="radiogroup" aria-label="${esc(t('reportLang'))}"><span class="note">${esc(t('reportLang'))}</span>
+      <label><input type="radio" name="rl" value="en" ${rLang() === 'en' ? 'checked' : ''}><span>English</span></label>
+      <label><input type="radio" name="rl" value="ar" ${rLang() === 'ar' ? 'checked' : ''}><span>العربية</span></label></div>`;
+  }
+  function bindLangPick() {
+    document.querySelectorAll('input[name=rl]').forEach(r => r.onchange = () => {
+      reportLang = r.value;
+      document.querySelectorAll('[data-rep]').forEach(a => a.href = reportUrl(a.dataset.rep === 'dl'));
+    });
+  }
   function mapCard() {
     const place = (D.photos.find(p => p.place) || {}).place;
     if (!D.map) return `<div class="card"><h3>${esc(t('location'))}</h3><p class="mut">${esc(t('noGps'))}</p></div>`;
@@ -423,7 +436,7 @@
     const rows = [[F.make, v.make], [F.model, v.model], [F.year, v.year], [F.colour, v.colour], [F.plate, v.plateNo], [F.vin, v.vin], [F.odometer, v.odometer || '—']];
     const findings = D.findings.length
       ? `<table class="rs"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${D.findings.map(f => `<tr>
-          <td data-l="${esc(cols[0])}">${esc(L().types[f.type] || f.type)}</td><td data-l="${esc(cols[1])}">${esc(f.part)}</td>
+          <td data-l="${esc(cols[0])}">${esc(L().types[f.type] || f.type)}</td><td data-l="${esc(cols[1])}">${esc(lang === 'ar' && f.partAr ? f.partAr : f.part)}</td>
           <td data-l="${esc(cols[2])}" class="sev-${esc(f.severity)}">${esc(L().sev[f.severity] || f.severity)}</td><td data-l="${esc(cols[3])}">${esc(slotName(D.slots.find(s => s.label === f.photoLabel) || { key: '', label: f.photoLabel }))}</td></tr>`).join('')}</tbody></table>`
       : `<p><b>${esc(D.aiStatus === 'ok' ? t('noDamage') : t('manual'))}</b></p>`;
     const R = L().reasons;
@@ -433,8 +446,8 @@
       ${mapCard()}
       <div class="card"><h3>${esc(t('vehicle'))}</h3><div class="kv">${rows.map(([k, x]) => `<div><span>${esc(k)}</span><b>${esc(x)}</b></div>`).join('')}</div></div>
       </section><section class="stack">
-      <div class="card"><h3>${esc(t('reportTitle'))}</h3><p class="mut">${esc(t('reportHint'))}</p>
-        <div class="row"><a class="btn" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a><a class="btn y" href="${reportUrl(true)}">${esc(t('download'))}</a></div></div>
+      <div class="card"><h3>${esc(t('reportTitle'))}</h3><p class="mut">${esc(t('reportHint'))}</p>${langPick()}
+        <div class="row"><a class="btn" data-rep="view" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a><a class="btn y" data-rep="dl" href="${reportUrl(true)}">${esc(t('download'))}</a></div></div>
       <div class="card"><h3>${esc(t('agreeQ'))}</h3>
         <div class="choice" role="radiogroup">
           <label class="opt"><input type="radio" name="ok" value="yes"><span>${esc(t('optOk'))}</span></label>
@@ -448,6 +461,7 @@
       <canvas class="sig" id="sig" aria-label="${esc(t('sign'))}"></canvas><div class="row" style="margin-top:8px"><button class="sm" id="clr">${esc(t('clear'))}</button></div>
       <label class="check"><input type="checkbox" id="decl"><span id="declTxt">${esc(t('declare'))}</span></label><p class="err" id="sErr" role="alert"></p></div></section></div>`;
     setDock(`<button class="p w100" id="submit" disabled>${esc(t('submit'))}</button>`);
+    bindLangPick();
     const cv = $('#sig'), ctx = cv.getContext('2d'); let drew = false, down = false;
     const choice = () => (document.querySelector('input[name=ok]:checked') || {}).value;
     const fit = () => { const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1; cv.width = r.width * d; cv.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111'; drew = false; upd(); };
@@ -477,7 +491,7 @@
       // white background so the signature is readable anywhere
       const out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height;
       const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height); o.drawImage(cv, 0, 0);
-      try { const r = await post('/sign', { agree: true, signaturePng: out.toDataURL('image/png'), dispute }); ro.disconnect(); D.done = r; render(); }
+      try { const r = await post('/sign', { agree: true, signaturePng: out.toDataURL('image/png'), dispute, language: rLang() }); ro.disconnect(); D.done = r; render(); }
       catch (e) { if (e.status === 410) return fail(e); $('#sErr').textContent = e.code === 'network' ? L().errors.network[1] : e.message; upd(); }
     };
   }
@@ -487,9 +501,11 @@
     app.innerHTML = `${steps(4)}<div class="card" style="margin-top:8px"><h1>${esc(t('doneTitle', { name: D.customerName }))}</h1>
       <p>${esc(t(D.done.filed ? 'doneText' : 'doneLate', { claim: D.claimNo }))}</p>
       ${D.done.disputed ? `<p class="banner-r">${esc(t('doneReview'))}</p>` : ''}
-      <div class="row" style="margin:14px 0"><a class="btn y" href="${reportUrl(true)}">${esc(t('downloadSigned'))}</a><a class="btn" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a></div>
+      ${langPick()}
+      <div class="row" style="margin:10px 0 14px"><a class="btn y" data-rep="dl" href="${reportUrl(true)}">${esc(t('downloadSigned'))}</a><a class="btn" data-rep="view" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a></div>
       <p class="note">${esc(t('reportKeep'))}</p>
       <p class="note" dir="ltr" style="overflow-wrap:anywhere">SHA-256 ${esc((D.done.reportHash || '').slice(0, 32))}…</p></div>`;
+    bindLangPick();
   }
 
   function alertBox(msg) {

@@ -27,7 +27,7 @@ public sealed record DetectionResult(
     string? PlateText = null, string? VinText = null, string? OdometerText = null, string? Issue = null);
 
 /// <summary>One damage found. Box is x, y, w, h as fractions of the image.</summary>
-public sealed record DetectedDamage(string Type, string Part, double Confidence, float X, float Y, float W, float H, string? Severity = null, string? Note = null);
+public sealed record DetectedDamage(string Type, string Part, double Confidence, float X, float Y, float W, float H, string? Severity = null, string? Note = null, string? PartAr = null, string? NoteAr = null);
 
 /// <summary>A detector that looks at all photos of a survey in one call (e.g. a vision AI API): fewer requests, better context.</summary>
 public interface IBatchDamageDetector : IDamageDetector

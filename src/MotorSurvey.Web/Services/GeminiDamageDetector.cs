@@ -13,7 +13,12 @@ public sealed class GeminiOptions
     public string ApiKey { get; set; } = "";
     /// <summary>Any Gemini model that accepts images. Free-tier models change over time: check ai.google.dev/gemini-api/docs/pricing.</summary>
     public string Model { get; set; } = "gemini-3.5-flash";
-    public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com";
+    /// <summary>Empty = automatic: Vertex AI express mode for keys starting with "AQ.", otherwise the Gemini API.</summary>
+    public string BaseUrl { get; set; } = "";
+    /// <summary>"Auto" (default), "GeminiApi" (AI Studio keys, AIza...) or "Vertex" (Vertex AI express mode keys, AQ....).</summary>
+    public string Mode { get; set; } = "Auto";
+    public bool UseVertex => Mode.Equals("Vertex", StringComparison.OrdinalIgnoreCase)
+        || (Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase) && ApiKey.Trim().StartsWith("AQ.", StringComparison.Ordinal));
     public int TimeoutSeconds { get; set; } = 120;
 }
 
@@ -23,7 +28,7 @@ public sealed class GeminiOptions
 /// </summary>
 public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector
 {
-    public string Name => $"Gemini ({o.Model})";
+    public string Name => $"Gemini ({o.Model}{(o.UseVertex ? ", Vertex AI" : "")})";
     public bool IsReady => !string.IsNullOrWhiteSpace(o.ApiKey);
 
     public async Task<DetectionResult> DetectAsync(string imagePath, Slots.Slot slot, CancellationToken ct) =>
@@ -37,7 +42,7 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
             parts.Add(new JsonObject { ["text"] = $"Photo {i + 1}: {photos[i].Slot.Label}" });
             parts.Add(new JsonObject
             {
-                ["inline_data"] = new JsonObject { ["mime_type"] = Mime(photos[i].ImagePath), ["data"] = Convert.ToBase64String(await File.ReadAllBytesAsync(photos[i].ImagePath, ct)) },
+                ["inlineData"] = new JsonObject { ["mimeType"] = Mime(photos[i].ImagePath), ["data"] = Convert.ToBase64String(await File.ReadAllBytesAsync(photos[i].ImagePath, ct)) },
             });
         }
         var body = new JsonObject
@@ -83,11 +88,14 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
 
     private async Task<string> CallAsync(string json, CancellationToken ct)
     {
-        var url = $"{o.BaseUrl.TrimEnd('/')}/v1beta/models/{Uri.EscapeDataString(o.Model)}:generateContent";
+        // AI Studio keys (AIza...) -> Gemini API; Vertex AI express mode keys (AQ....) -> aiplatform.googleapis.com
+        var url = o.UseVertex
+            ? $"{(string.IsNullOrWhiteSpace(o.BaseUrl) ? "https://aiplatform.googleapis.com" : o.BaseUrl.TrimEnd('/'))}/v1/publishers/google/models/{Uri.EscapeDataString(o.Model)}:generateContent"
+            : $"{(string.IsNullOrWhiteSpace(o.BaseUrl) ? "https://generativelanguage.googleapis.com" : o.BaseUrl.TrimEnd('/'))}/v1beta/models/{Uri.EscapeDataString(o.Model)}:generateContent";
         for (int attempt = 1; ; attempt++)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-            req.Headers.Add("x-goog-api-key", o.ApiKey);
+            req.Headers.Add("x-goog-api-key", o.ApiKey.Trim());
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(o.TimeoutSeconds));
             using var resp = await http.SendAsync(req, cts.Token);

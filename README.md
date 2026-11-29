@@ -112,6 +112,11 @@ the damage model you train later is the place for stronger fraud checks.
    Laptop: `dotnet user-secrets set "Ai:Gemini:ApiKey" "your-key"` in `src/MotorSurvey.Web`.
 3. The staff console header shows **AI: Gemini (gemini-3.5-flash)**.
 
+Two kinds of Google key work, and the app picks the right address automatically:
+- **AI Studio key** (starts with `AIza`) → Gemini API (`generativelanguage.googleapis.com`).
+- **Vertex AI express mode key** (starts with `AQ.`) → Vertex AI (`aiplatform.googleapis.com`); the header shows "…, Vertex AI".
+Set `GEMINI_MODEL=` in `deploy/.env` to a model your key can use (e.g. `gemini-3.5-flash-lite`).
+
 All photos of a survey go to Gemini in **one request**. It returns each damage (type, part, severity, confidence),
 reads plate / VIN / odometer, and flags suspicious photos (screens, no vehicle, wrong position, a different car).
 Findings under `Survey:ReviewConfidence` and every flagged photo go to UW review. If Gemini fails (limit reached, wrong key),

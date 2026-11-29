@@ -357,7 +357,7 @@
 
   async function review(slot, img, live, at = new Date()) {
     const p = loc ? { ...loc } : null;
-    const issues = quality(img, slot), lines = stampLines(slot, at, p, await placeName(p));
+    const place = await placeName(p), issues = quality(img, slot), lines = stampLines(slot, at, p, place);
     const blob = await toJpeg(img, 1600, .85, lines), url = URL.createObjectURL(blob);
     const ov = document.createElement('div'); ov.className = 'cam'; ov.setAttribute('role', 'dialog');
     ov.innerHTML = `<img class="pv" src="${url}" alt=""><div class="ctop"><b>${esc(slotName(slot))}</b></div>
@@ -372,10 +372,10 @@
       <button ${issues.length ? 'class="y"' : ''} id="rt">${esc(t('retakeBtn'))}</button>
       ${canOverride ? `<button ${issues.length ? '' : 'class="y"'} id="ok">${esc(issues.length ? t('useReview') : t('usePhoto'))}</button>` : ''}`;
     ov.querySelector('#rt').onclick = () => { ov.remove(); URL.revokeObjectURL(url); live ? openCamera(slot) : chooseSource(slot); };
-    ov.querySelector('#ok')?.addEventListener('click', () => { ov.remove(); tries[slot.key] = 0; upload(slot, blob, url, live, issues, at, p); });
+    ov.querySelector('#ok')?.addEventListener('click', () => { ov.remove(); tries[slot.key] = 0; upload(slot, blob, url, live, issues, at, p, place); });
   }
 
-  async function upload(slot, blob, url, live, issues, at = new Date(), p = null) {
+  async function upload(slot, blob, url, live, issues, at = new Date(), p = null, place = '') {
     if (D.requireGps && !loc) { if (!(await ensureLocation())) { upState[slot.key] = 'fail'; refreshSlot(slot.key); return; } }
     if (thumbs[slot.key]) URL.revokeObjectURL(thumbs[slot.key]);
     thumbs[slot.key] = url; upState[slot.key] = 'up'; refreshSlot(slot.key);
@@ -385,6 +385,7 @@
     const g = p || loc;
     if (g) { fd.append('lat', g.lat); fd.append('lng', g.lng); fd.append('acc', g.acc); }
     if (issues.length) { fd.append('quality', issues.join(', ')); fd.append('qualityOverride', 'true'); }
+    if (place) fd.append('place', place);
     try {
       const p = await api('/photos', { method: 'POST', body: fd });
       D.photos = D.photos.filter(x => x.slot !== p.slot).concat(p);
@@ -409,38 +410,75 @@
   }
 
   // ---------- review & sign ----------
+  const reportUrl = dl => `/api/survey/${encodeURIComponent(token)}/report${dl ? '?download=true' : ''}`;
+  function mapCard() {
+    const place = (D.photos.find(p => p.place) || {}).place;
+    if (!D.map) return `<div class="card"><h3>${esc(t('location'))}</h3><p class="mut">${esc(t('noGps'))}</p></div>`;
+    return `<div class="card"><h3>${esc(t('location'))}</h3>${place ? `<p><b>${esc(place)}</b></p>` : ''}
+      <iframe class="mapf" src="${esc(D.map.embed)}" title="${esc(t('location'))}" loading="lazy"></iframe>
+      <p class="note" style="margin-top:8px">${esc(t('gpsAll', { n: D.photos.filter(p => p.gps).length, total: D.photos.length }))} · <a href="${esc(D.map.link)}" target="_blank" rel="noopener">${esc(t('openMap'))}</a></p></div>`;
+  }
   function renderReview() {
     const v = D.vehicle, F = L().fields, cols = L().cols;
     const rows = [[F.make, v.make], [F.model, v.model], [F.year, v.year], [F.colour, v.colour], [F.plate, v.plateNo], [F.vin, v.vin], [F.odometer, v.odometer || '—']];
     const findings = D.findings.length
       ? `<table class="rs"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${D.findings.map(f => `<tr>
           <td data-l="${esc(cols[0])}">${esc(L().types[f.type] || f.type)}</td><td data-l="${esc(cols[1])}">${esc(f.part)}</td>
-          <td data-l="${esc(cols[2])}" class="sev-${esc(f.severity)}">${esc(L().sev[f.severity] || f.severity)}</td><td data-l="${esc(cols[3])}">${Math.round(f.confidence * 100)}%</td></tr>`).join('')}</tbody></table>`
+          <td data-l="${esc(cols[2])}" class="sev-${esc(f.severity)}">${esc(L().sev[f.severity] || f.severity)}</td><td data-l="${esc(cols[3])}">${esc(slotName(D.slots.find(s => s.label === f.photoLabel) || { key: '', label: f.photoLabel }))}</td></tr>`).join('')}</tbody></table>`
       : `<p><b>${esc(D.aiStatus === 'ok' ? t('noDamage') : t('manual'))}</b></p>`;
-    app.innerHTML = `${steps(3)}<h1>${esc(t('review'))}</h1><div class="grid2"><section class="stack">
-      <div class="card"><h3>${esc(t('vehicle'))}</h3><div class="kv">${rows.map(([k, x]) => `<div><span>${esc(k)}</span><b>${esc(x)}</b></div>`).join('')}</div></div>
+    const R = L().reasons;
+    app.innerHTML = `${steps(3)}<h1>${esc(t('review'))}</h1><p class="mut">${esc(t('reviewHint'))}</p><div class="grid2"><section class="stack">
       <div class="card"><h3>${esc(t('findings'))}</h3>${findings}</div>
-      <div class="card"><h3>${esc(t('photos'))}</h3><div class="imgs">${D.photos.map(p => { const s = D.slots.find(x => x.key === p.slot); return `<figure><img src="${thumbs[p.slot] || `/api/survey/${encodeURIComponent(token)}/photos/${p.slot}`}" alt="" loading="lazy"><figcaption>${esc(slotName(s))}</figcaption></figure>`; }).join('')}</div></div>
-      </section><section class="stack"><div class="card"><h3>${esc(t('sign'))}</h3><p class="mut">${esc(t('signHint'))}</p>
+      <div class="card"><h3>${esc(t('photos'))}</h3><div class="imgs">${D.photos.map(p => { const s = D.slots.find(x => x.key === p.slot); const src = `/api/survey/${encodeURIComponent(token)}/photos/${p.slot}`; return `<figure><a href="${src}" target="_blank" rel="noopener"><img src="${thumbs[p.slot] || src}" alt="" loading="lazy"></a><figcaption>${esc(slotName(s))}</figcaption></figure>`; }).join('')}</div></div>
+      ${mapCard()}
+      <div class="card"><h3>${esc(t('vehicle'))}</h3><div class="kv">${rows.map(([k, x]) => `<div><span>${esc(k)}</span><b>${esc(x)}</b></div>`).join('')}</div></div>
+      </section><section class="stack">
+      <div class="card"><h3>${esc(t('reportTitle'))}</h3><p class="mut">${esc(t('reportHint'))}</p>
+        <div class="row"><a class="btn" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a><a class="btn y" href="${reportUrl(true)}">${esc(t('download'))}</a></div></div>
+      <div class="card"><h3>${esc(t('agreeQ'))}</h3>
+        <div class="choice" role="radiogroup">
+          <label class="opt"><input type="radio" name="ok" value="yes"><span>${esc(t('optOk'))}</span></label>
+          <label class="opt"><input type="radio" name="ok" value="review"><span>${esc(t('optReview'))}</span></label>
+        </div>
+        <div id="why" class="hide" style="margin-top:12px"><p style="margin-bottom:4px"><b>${esc(t('reviewWhat'))}</b></p>
+          ${Object.keys(R).map(k => `<label class="check" style="margin:8px 0"><input type="checkbox" name="why" value="${k}"><span>${esc(R[k])}</span></label>`).join('')}
+          <label class="f" style="margin-top:8px">${esc(t('reviewNote'))}<textarea id="note" rows="3" maxlength="1000"></textarea></label>
+          <p class="note">${esc(t('reviewInfo'))}</p></div></div>
+      <div class="card"><h3>${esc(t('sign'))}</h3><p class="mut">${esc(t('signHint'))}</p>
       <canvas class="sig" id="sig" aria-label="${esc(t('sign'))}"></canvas><div class="row" style="margin-top:8px"><button class="sm" id="clr">${esc(t('clear'))}</button></div>
-      <label class="check"><input type="checkbox" id="decl"><span>${esc(t('declare'))}</span></label><p class="err" id="sErr" role="alert"></p></div></section></div>`;
+      <label class="check"><input type="checkbox" id="decl"><span id="declTxt">${esc(t('declare'))}</span></label><p class="err" id="sErr" role="alert"></p></div></section></div>`;
     setDock(`<button class="p w100" id="submit" disabled>${esc(t('submit'))}</button>`);
     const cv = $('#sig'), ctx = cv.getContext('2d'); let drew = false, down = false;
+    const choice = () => (document.querySelector('input[name=ok]:checked') || {}).value;
     const fit = () => { const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1; cv.width = r.width * d; cv.height = r.height * d; ctx.setTransform(d, 0, 0, d, 0, 0); ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#111'; drew = false; upd(); };
     const pt = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     cv.onpointerdown = e => { down = true; cv.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pt(e)); e.preventDefault(); };
     cv.onpointermove = e => { if (!down) return; ctx.lineTo(...pt(e)); ctx.stroke(); if (!drew) { drew = true; upd(); } };
     cv.onpointerup = cv.onpointercancel = () => down = false;
-    const upd = () => { const b = $('#submit'); if (b) b.disabled = !(drew && $('#decl').checked); };
+    const upd = () => {
+      const c = choice(), b = $('#submit'); if (!b) return;
+      $('#why').classList.toggle('hide', c !== 'review');
+      $('#declTxt').textContent = t(c === 'review' ? 'declareReview' : 'declare');
+      b.textContent = t(c === 'review' ? 'submitReview' : 'submit');
+      b.disabled = !(c && drew && $('#decl').checked);
+    };
+    document.querySelectorAll('input[name=ok]').forEach(r => r.onchange = () => { $('#sErr').textContent = ''; upd(); });
     $('#clr').onclick = fit; $('#decl').onchange = upd;
     let lastW = 0; const ro = new ResizeObserver(() => { const w = cv.getBoundingClientRect().width; if (Math.abs(w - lastW) > 2) { lastW = w; fit(); } }); ro.observe(cv);
     $('#submit').onclick = async () => {
+      let dispute = null;
+      if (choice() === 'review') {
+        const keys = [...document.querySelectorAll('input[name=why]:checked')].map(x => x.value), note = $('#note').value.trim();
+        if (!keys.length && !note) { $('#sErr').textContent = t('reviewErr'); $('#why').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+        if (keys.length === 1 && keys[0] === 'other' && note.length < 3) { $('#sErr').textContent = t('reviewNoteErr'); $('#note').focus(); return; }
+        dispute = { reasons: keys.map(k => I18N.en.reasons[k]), note };
+      }
       const b = $('#submit'); b.disabled = true; b.textContent = t('submitting');
       // white background so the signature is readable anywhere
       const out = document.createElement('canvas'); out.width = cv.width; out.height = cv.height;
       const o = out.getContext('2d'); o.fillStyle = '#fff'; o.fillRect(0, 0, out.width, out.height); o.drawImage(cv, 0, 0);
-      try { const r = await post('/sign', { agree: true, signaturePng: out.toDataURL('image/png') }); ro.disconnect(); D.done = r; render(); }
-      catch (e) { if (e.status === 410) return fail(e); $('#sErr').textContent = e.code === 'network' ? L().errors.network[1] : e.message; b.disabled = false; b.textContent = t('submit'); }
+      try { const r = await post('/sign', { agree: true, signaturePng: out.toDataURL('image/png'), dispute }); ro.disconnect(); D.done = r; render(); }
+      catch (e) { if (e.status === 410) return fail(e); $('#sErr').textContent = e.code === 'network' ? L().errors.network[1] : e.message; upd(); }
     };
   }
 
@@ -448,6 +486,9 @@
     setDock(''); if (watchId != null) navigator.geolocation.clearWatch(watchId);
     app.innerHTML = `${steps(4)}<div class="card" style="margin-top:8px"><h1>${esc(t('doneTitle', { name: D.customerName }))}</h1>
       <p>${esc(t(D.done.filed ? 'doneText' : 'doneLate', { claim: D.claimNo }))}</p>
+      ${D.done.disputed ? `<p class="banner-r">${esc(t('doneReview'))}</p>` : ''}
+      <div class="row" style="margin:14px 0"><a class="btn y" href="${reportUrl(true)}">${esc(t('downloadSigned'))}</a><a class="btn" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a></div>
+      <p class="note">${esc(t('reportKeep'))}</p>
       <p class="note" dir="ltr" style="overflow-wrap:anywhere">SHA-256 ${esc((D.done.reportHash || '').slice(0, 32))}…</p></div>`;
   }
 

@@ -33,6 +33,7 @@
     return rec ? `<span class="pill ${cls}">AI: ${esc(rec)}</span>` : '';
   }
   function statusPill(c) {
+    if (c.status === 'Filed' && c.disputed && !c.reviewed) return '<span class="pill r">Disputed · review</span>';
     if (c.status === 'Filed') return c.flagged && !c.reviewed ? '<span class="pill r">Filed · review</span>' : `<span class="pill g">${c.reviewed ? 'Reviewed' : 'Filed'}</span>`;
     if (c.status === 'ErpFailed') return '<span class="pill r">ERP upload failed</span>';
     if (new Date(c.expiresAt) < new Date()) return '<span class="pill">Link expired</span>';
@@ -87,6 +88,26 @@
     $('#recList').querySelectorAll('.item').forEach(b => b.onclick = () => openDetail(b.dataset.no));
   }
 
+  function locCard(r) {
+    if (!r.photos.length) return '';
+    const place = (r.photos.find(p => p.place) || {}).place, n = r.photos.filter(p => p.location).length;
+    if (!r.map) return `<div class="card"><h3>Location</h3><p class="mut">No GPS on the photos.</p></div>`;
+    const far = r.map.spread > 300;
+    return `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Location</h3><a class="btn sm" style="min-height:36px" href="${esc(r.map.link)}" target="_blank" rel="noopener">Open map</a></div>
+      ${place ? `<p style="margin:8px 0 0"><b>${esc(place)}</b></p>` : ''}
+      <p class="note" style="margin:4px 0 8px">${n} of ${r.photos.length} photos with GPS · ${far ? `<b style="color:var(--red)">spread over ${r.map.spread} m</b>` : `all within ${Math.max(5, Math.round(r.map.spread / 5) * 5)} m`}</p>
+      <iframe class="mapf" src="${esc(r.map.embed)}" title="Photo location map" loading="lazy"></iframe></div>`;
+  }
+  function cmpCard(r) {
+    const c = r.comparison; if (!c) return '';
+    const vp = v => ({ 'New damage': 'y', 'Pre-existing': 'r', 'Different vehicle': 'r', 'Repaired': 'g', 'No change': 'g' })[v] || '';
+    return `<div class="card"><h3>Compared with previous photos</h3><p class="${c.status === 'none' ? 'mut' : ''}" style="margin:0 0 6px">${esc(c.message)}</p>
+      ${c.summary ? `<p style="margin:0 0 6px"><b>${esc(c.summary)}</b></p>` : ''}
+      ${c.items.map(i => `<div class="cmp-row"><div class="row" style="justify-content:space-between"><b>${esc(i.label)}</b><span class="pill ${vp(i.verdict)}">${esc(i.verdict)}</span></div>${i.note ? `<div class="note">${esc(i.note)}</div>` : ''}
+        <div class="pair"><figure><a href="${esc(i.previousUrl)}" target="_blank" rel="noopener"><img src="${esc(i.previousUrl)}" alt="Before" loading="lazy"></a><figcaption>Before · ${esc(c.previousClaimNo)} · ${fmt(c.previousDate)}</figcaption></figure>
+        <figure><a href="${esc(i.currentUrl)}" target="_blank" rel="noopener"><img src="${esc(i.currentUrl)}" alt="Now" loading="lazy"></a><figcaption>Now</figcaption></figure></div></div>`).join('')}</div>`;
+  }
+
   async function openDetail(no) {
     current = no; const D = $('#detail'); D.innerHTML = '<div class="spin"></div>';
     let r; try { r = await api('/claims/' + encodeURIComponent(no)); } catch (e) { D.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
@@ -101,14 +122,16 @@
     D.innerHTML = `<div class="stack"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${esc(c.claimNo)}</h2><span class="note">${esc(c.policyNo)} · ${esc(c.customerName)} · handler ${esc(c.handler)}</span></div>${statusPill(c)}</div>
       <div class="row">${btns}</div><pre id="payload" class="hide"></pre>
       ${c.erpError ? `<p class="err">ERP: ${esc(c.erpError)}</p>` : ''}${c.erpRef ? `<p class="note">ERP reference: ${esc(c.erpRef)} · filed ${fmt(c.filedAt)}</p>` : ''}
+      ${r.dispute ? `<div class="banner-r"><b>Customer requested a manual review</b> · ${fmt(r.dispute.at)}<br>${esc(r.dispute.reasons.join('; ') || '—')}${r.dispute.note ? `<br><span style="white-space:pre-wrap">“${esc(r.dispute.note)}”</span>` : ''}${r.uwNotice ? `<br><span class="note">${esc(r.uwNotice)}</span>` : ''}</div>` : ''}
       ${r.aiMessage ? `<p class="pill r" style="white-space:normal">${esc(r.aiMessage)}</p>` : ''}
       ${r.aiReview ? `<div class="card ai-${esc(r.aiReview.recommendation)}"><div class="row" style="justify-content:space-between"><h3 style="margin:0">AI review</h3>${recPill(r.aiReview.recommendation)}</div>
         <p style="margin:8px 0">${esc(r.aiReview.summary)}</p>${r.aiReview.reasons.length ? `<ul style="margin:0;padding-inline-start:18px">${r.aiReview.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         <p class="note">Confidence ${Math.round(r.aiReview.confidence * 100)}% · AI suggestion only, the underwriter decides.</p></div>` : ''}
+      ${locCard(r)}${cmpCard(r)}
       <div class="card"><h3>Vehicle</h3><div class="kv">${[['Make', v.make], ['Model', v.model], ['Year', v.year], ['Colour', v.colour], ['Plate', v.plateNo], ['VIN', v.vin], ['Odometer', v.odometer || '—'], ['Incident', r.incidentDate || '—']].map(([k, x]) => `<div><span>${k}</span><b>${esc(x)}</b></div>`).join('')}</div></div>
       <div class="card"><h3>Findings (${r.findings.length})</h3>${r.findings.length ? `<table class="rs"><thead><tr><th>Fault</th><th>Part</th><th>Severity</th><th>Conf.</th><th>Photo</th></tr></thead><tbody>${r.findings.map(f => `<tr><td data-l="Fault">${esc(f.type)}</td><td data-l="Part">${esc(f.part)}</td><td data-l="Severity" class="sev-${esc(f.severity)}">${esc(f.severity)}</td><td data-l="Conf.">${Math.round(f.confidence * 100)}%${f.needsReview ? ' <span class="pill r">review</span>' : ''}</td><td data-l="Photo">${esc(f.photoLabel)}</td></tr>`).join('')}</tbody></table>` : `<p class="mut">${c.status === 'Filed' || c.status === 'ErpFailed' ? 'No automatic findings.' : 'Survey not finished yet.'}</p>`}</div>
       ${r.checks.length ? `<div class="card"><h3>Evidence checks</h3>${r.checks.map(x => `<div>${x.ok === true ? '✓' : x.ok === false ? '⚠' : '•'} ${esc(x.text)}</div>`).join('')}</div>` : ''}
-      <div class="card"><h3>Photos (${r.photos.length})</h3><div class="imgs">${r.photos.map(p => `<figure><a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.url)}" alt="${esc(p.label)}" loading="lazy"></a><figcaption><b>${esc(p.label)}</b><br>${fmt(p.receivedAt)}<br>${p.location ? esc(p.location.lat.toFixed(5) + ', ' + p.location.lng.toFixed(5)) : 'No GPS'}${p.liveCamera ? '' : ' · not live'}</figcaption></figure>`).join('') || '<p class="mut">No photos yet.</p>'}</div></div>
+      <div class="card"><h3>Photos (${r.photos.length})</h3><div class="imgs">${r.photos.map(p => `<figure><a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.url)}" alt="${esc(p.label)}" loading="lazy"></a><figcaption><b>${esc(p.label)}</b><br>${fmt(p.receivedAt)}<br>${p.location ? `<a href="${esc(p.mapLink)}" target="_blank" rel="noopener">${esc(p.location.lat.toFixed(5) + ', ' + p.location.lng.toFixed(5))}</a>` : 'No GPS'}${p.liveCamera ? '' : ' · not live'}${p.place ? `<br>${esc(p.place)}` : ''}</figcaption></figure>`).join('') || '<p class="mut">No photos yet.</p>'}</div></div>
       ${r.signatureUrl ? `<div class="card"><h3>Signature</h3><img src="${esc(r.signatureUrl)}" alt="Client signature" style="max-width:300px;width:100%;background:#fff;border-radius:8px"><p class="note" style="overflow-wrap:anywhere">Signed ${fmt(r.signedAt)} · SHA-256 ${esc(r.reportHash)}</p></div>` : ''}</div>`;
     $('#rev')?.addEventListener('click', async () => { await api(`/claims/${encodeURIComponent(no)}/review`, { method: 'POST', body: JSON.stringify({ note: null }) }); openDetail(no); loadClaims(); });
     $('#retry')?.addEventListener('click', async e => { e.target.disabled = true; try { await api(`/claims/${encodeURIComponent(no)}/retry-erp`, { method: 'POST' }); } catch (err) { alert(err.message); } openDetail(no); loadClaims(); });

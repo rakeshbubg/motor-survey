@@ -24,7 +24,9 @@ builder.Services.AddSingleton<IClaimStore>(new JsonClaimStore(dataDir, json));
 builder.Services.AddSingleton<IFileStore>(new LocalFileStore(dataDir));
 builder.Services.Configure<MessagingOptions>(cfg.GetSection("Messaging"));
 builder.Services.AddHttpClient("twilio", c => c.Timeout = TimeSpan.FromSeconds(30));
-builder.Services.AddSingleton<ILinkSender, LinkSender>();
+builder.Services.AddSingleton<LinkSender>();
+builder.Services.AddSingleton<ILinkSender>(sp => sp.GetRequiredService<LinkSender>());
+builder.Services.AddSingleton<IUwNotifier>(sp => sp.GetRequiredService<LinkSender>());
 builder.Services.AddSingleton<ReportRenderer>();
 builder.Services.AddSingleton<AnalysisQueue>();
 builder.Services.AddHostedService<AnalysisWorker>();
@@ -111,7 +113,8 @@ object ClientView(Claim c, SurveyOptions o) => new
 {
     c.ClaimNo, c.CustomerName, c.Status, c.ExpiresAt, c.Language, consent = c.ConsentAt != null,
     vehicle = new { c.Vehicle.Make, c.Vehicle.Model, c.Vehicle.Year, c.Vehicle.Colour, c.Vehicle.PlateNo, c.Vehicle.Vin, c.Vehicle.Odometer },
-    slots = Slots.All, photos = c.Photos.Select(p => new { p.Slot, p.ReceivedAt, p.Quality, gps = p.Location != null }),
+    slots = Slots.All, photos = c.Photos.Select(p => new { p.Slot, p.ReceivedAt, p.Quality, gps = p.Location != null, lat = p.Location?.Lat, lng = p.Location?.Lng, p.Place }),
+    map = ReportRenderer.Map(c.Photos.Where(p => p.Location != null).Select(p => p.Location!)) is { } m ? new { m.Embed, m.Link, spread = Math.Round(m.SpreadM) } : null,
     c.AiStatus, c.AiMessage, c.Flagged, c.Findings, c.Checks, o.AllowFileFallback, o.AllowGallery, o.RequireGps, o.MaxPhotoMb,
 };
 s.MapGet("", async (string token, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) => Results.Ok(ClientView(await svc.OpenAsync(token, ct), o.Value)));
@@ -123,7 +126,7 @@ s.MapPost("/photos", async (string token, HttpRequest http, ClaimService svc, Ca
     static double? D(string? v) => double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
     await using var stream = file.OpenReadStream();
     var p = await svc.AddPhotoAsync(token, new PhotoUpload(form["slot"].ToString(), stream, file.Length, D(form["lat"]), D(form["lng"]), D(form["acc"]),
-        DateTimeOffset.TryParse(form["capturedAt"], out var t) ? t : null, form["live"] == "true", form["quality"], form["qualityOverride"] == "true"), ct);
+        DateTimeOffset.TryParse(form["capturedAt"], out var t) ? t : null, form["live"] == "true", form["quality"], form["qualityOverride"] == "true", form["place"]), ct);
     return Results.Ok(new { p.Slot, p.ReceivedAt, p.Quality, gps = p.Location != null });
 }).DisableAntiforgery();
 s.MapGet("/photos/{slot}", async (string token, string slot, ClaimService svc, IFileStore files, CancellationToken ct) =>
@@ -133,10 +136,18 @@ s.MapGet("/photos/{slot}", async (string token, string slot, ClaimService svc, I
     return p == null ? Results.NotFound() : Results.File(files.FullPath(p.Path), p.ContentType);
 });
 s.MapPost("/analyze", async (string token, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) => Results.Ok(ClientView(await svc.RequestAnalysisAsync(token, ct), o.Value)));
-s.MapPost("/sign", async (string token, SignRequest req, ClaimService svc, CancellationToken ct) =>
+s.MapPost("/sign", async (string token, SignRequest req, HttpRequest http, ClaimService svc, CancellationToken ct) =>
 {
-    var c = await svc.SignAsync(token, req, ct);
-    return Results.Ok(new { c.ClaimNo, c.Status, c.ReportHash, c.Handler, c.Flagged, filed = c.Status == ClaimStatus.Filed });
+    var c = await svc.SignAsync(token, req, BaseUrl(http), ct);
+    return Results.Ok(new { c.ClaimNo, c.Status, c.ReportHash, c.Handler, c.Flagged, filed = c.Status == ClaimStatus.Filed, disputed = c.Dispute != null });
+});
+// customer's copy of the report: draft before signing, signed copy for 7 days after
+s.MapGet("/report", async (string token, bool? download, ClaimService svc, CancellationToken ct) =>
+{
+    var html = await svc.CustomerReportAsync(token, ct);
+    var bytes = System.Text.Encoding.UTF8.GetBytes(html);
+    var no = (await svc.FindByTokenAsync(token, ct))?.ClaimNo ?? "survey";
+    return Results.File(bytes, "text/html; charset=utf-8", download == true ? $"survey-report-{no}.html" : null);
 });
 
 // ---------- staff: claims desk + UW (header X-Staff-Key or ?k=) ----------
@@ -179,7 +190,17 @@ staff.MapGet("/claims/{no}", async (string no, HttpRequest http, ClaimService sv
     return Results.Ok(new
     {
         summary = Summary(c), c.Vehicle, c.IncidentDate, c.Findings, c.Checks, c.AiMessage, c.AiReview, c.DetectorName, c.ConsentAt, c.SignedAt, c.ReportHash, c.ErpError, c.ReviewNote,
-        photos = c.Photos.Select(p => new { p.Id, p.Label, p.ReceivedAt, p.Location, p.LiveCamera, p.Quality, p.QualityOverride, url = Url(p.Path, key, c.ClaimNo, p.Id) }),
+        c.Dispute, c.UwNotice,
+        photos = c.Photos.Select(p => new { p.Id, p.Label, p.ReceivedAt, p.Location, p.Place, p.LiveCamera, p.Quality, p.QualityOverride, url = Url(p.Path, key, c.ClaimNo, p.Id),
+            mapLink = p.Location is { } g ? ReportRenderer.MapLink(g) : null }),
+        map = ReportRenderer.Map(c.Photos.Where(p => p.Location != null).Select(p => p.Location!)) is { } m ? new { m.Embed, m.Link, spread = Math.Round(m.SpreadM) } : null,
+        comparison = c.Comparison is not { } cm ? null : new
+        {
+            cm.Status, cm.Message, cm.Summary, cm.PreviousClaimNo, cm.PreviousDate,
+            items = cm.Items.Select(i => new { i.Label, i.Verdict, i.Note,
+                previousUrl = Url(i.PreviousPhotoId, key, cm.PreviousClaimNo ?? "", i.PreviousPhotoId),
+                currentUrl = Url(i.CurrentPhotoId, key, c.ClaimNo, i.CurrentPhotoId) }),
+        },
         signatureUrl = Url(c.SignaturePath, key, c.ClaimNo, "signature"),
         reportUrl = c.ReportPath == null ? null : $"/api/staff/claims/{Uri.EscapeDataString(c.ClaimNo)}/report?k={Uri.EscapeDataString(key)}",
     });
@@ -276,7 +297,7 @@ static object Summary(Claim c) => new
 {
     c.ClaimNo, c.PolicyNo, c.CustomerName, c.Mobile, c.Email, plate = c.Vehicle.PlateNo, vin = c.Vehicle.Vin,
     vehicle = $"{c.Vehicle.Make} {c.Vehicle.Model} {c.Vehicle.Year}", c.Handler, c.Channel, c.LastDelivery, c.CreatedAt, c.ExpiresAt, c.Status,
-    photos = c.Photos.Count, findings = c.Findings.Count, c.Flagged, c.Reviewed, aiRec = c.AiReview?.Recommendation, c.ErpRef, c.ErpError, c.FiledAt, c.AiStatus,
+    photos = c.Photos.Count, findings = c.Findings.Count, c.Flagged, c.Reviewed, disputed = c.Dispute != null, aiRec = c.AiReview?.Recommendation, c.ErpRef, c.ErpError, c.FiledAt, c.AiStatus,
 };
 
 public sealed record ReviewRequest(string? Note);

@@ -27,7 +27,7 @@ public sealed class GeminiOptions
 /// Damage check with Google Gemini (vision). One request per survey with all photos.
 /// Free tier: Google may use the content to improve its products — use test cars for demos, the paid tier or your own model for real customers.
 /// </summary>
-public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector
+public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector, IImageComparer
 {
     private volatile bool _vertex = o.ForceVertex;   // learned on the first call in Auto mode
     public string Name => $"Gemini ({o.Model}{(_vertex ? ", Vertex AI" : "")})";
@@ -87,6 +87,47 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
         }
         return new BatchDetection(results, review);
     }
+
+    public async Task<ComparisonResult> CompareAsync(IReadOnlyList<ComparePair> pairs, CancellationToken ct)
+    {
+        var parts = new JsonArray { new JsonObject { ["text"] = ComparePrompt(pairs.Count) } };
+        for (int i = 0; i < pairs.Count; i++)
+        {
+            var p = pairs[i];
+            parts.Add(new JsonObject { ["text"] = $"Pair {i + 1}: {p.Slot.Label}. BEFORE (earlier claim, {p.PreviousDate:yyyy-MM-dd}):" });
+            parts.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = Mime(p.PreviousPath), ["data"] = Convert.ToBase64String(await File.ReadAllBytesAsync(p.PreviousPath, ct)) } });
+            parts.Add(new JsonObject { ["text"] = $"Pair {i + 1}: {p.Slot.Label}. NOW (this claim):" });
+            parts.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = Mime(p.CurrentPath), ["data"] = Convert.ToBase64String(await File.ReadAllBytesAsync(p.CurrentPath, ct)) } });
+        }
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray { new JsonObject { ["role"] = "user", ["parts"] = parts } },
+            ["generationConfig"] = new JsonObject { ["responseMimeType"] = "application/json", ["temperature"] = 0.1 },
+        };
+        var root = JsonNode.Parse(StripFence(await CallAsync(body.ToJsonString(), ct))) as JsonObject ?? throw new InvalidOperationException("Empty AI reply");
+        string[] allowed = ["New damage", "Pre-existing", "Repaired", "No change", "Different vehicle", "Cannot compare"];
+        var list = (root["pairs"] as JsonArray ?? []).OfType<JsonObject>().Select(x =>
+        {
+            var v = Str(x["verdict"]);
+            return new PairVerdict(Int(x["n"]), allowed.FirstOrDefault(a => a.Equals(v, StringComparison.OrdinalIgnoreCase)) ?? "Cannot compare", Str(x["note"]));
+        }).ToList();
+        return new ComparisonResult(list, Str(root["summary"]));
+    }
+
+    private static string ComparePrompt(int n) => $$"""
+You are a motor-insurance surveyor. You get {{n}} pairs of photos of what should be the SAME vehicle from the SAME position:
+BEFORE = from an earlier claim, NOW = from the current claim. Ignore the dark date/GPS stamp band at the bottom of each photo.
+For each pair decide "verdict":
+- "New damage": damage visible NOW that is not in BEFORE.
+- "Pre-existing": the damage visible NOW was already there in BEFORE (possible old damage claimed again).
+- "Repaired": damage in BEFORE is gone NOW.
+- "No change": no damage difference.
+- "Different vehicle": colour, model or plate clearly differ between BEFORE and NOW.
+- "Cannot compare": angle, light or framing too different to judge.
+"note": one short sentence naming the part and what changed.
+Then "summary": 1-2 sentences for the underwriter.
+Reply with only JSON: {"pairs":[{"n":1,"verdict":"No change","note":""}],"summary":""}
+""";
 
     private async Task<string> CallAsync(string json, CancellationToken ct)
     {

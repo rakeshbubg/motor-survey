@@ -36,6 +36,15 @@ public interface IBatchDamageDetector : IDamageDetector
     Task<BatchDetection> DetectAllAsync(IReadOnlyList<(string ImagePath, Slots.Slot Slot)> photos, SurveyContext context, CancellationToken ct);
 }
 
+/// <summary>Compares earlier and current photos of the same position (e.g. a vision AI API).</summary>
+public interface IImageComparer
+{
+    Task<ComparisonResult> CompareAsync(IReadOnlyList<ComparePair> pairs, CancellationToken ct);
+}
+public sealed record ComparePair(string PreviousPath, string CurrentPath, Slots.Slot Slot, DateTimeOffset PreviousDate);
+public sealed record PairVerdict(int N, string Verdict, string Note);
+public sealed record ComparisonResult(IReadOnlyList<PairVerdict> Pairs, string Summary);
+
 public sealed record SurveyContext(string Make, string Model, int Year, string Colour, string PlateNo, DateOnly? IncidentDate);
 public sealed record BatchDetection(IReadOnlyList<DetectionResult> Photos, AiReview? Review);
 

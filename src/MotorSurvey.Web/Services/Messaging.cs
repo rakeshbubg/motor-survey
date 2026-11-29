@@ -11,6 +11,15 @@ public sealed class MessagingOptions
 {
     public EmailOptions Email { get; set; } = new();
     public TwilioOptions Twilio { get; set; } = new();
+    /// <summary>Underwriting inbox that receives "manual review requested" emails with the report attached.</summary>
+    public string UwEmail { get; set; } = "";
+}
+
+/// <summary>Tells Underwriting that a customer asked for a manual review.</summary>
+public interface IUwNotifier
+{
+    /// <summary>Returns a short delivery note (never throws).</summary>
+    Task<string> SendReviewRequestAsync(Claim c, string reportFullPath, string consoleUrl, CancellationToken ct);
 }
 
 /// <summary>Gmail: smtp.gmail.com, port 587, your Gmail address and a Google "App password" (needs 2-Step Verification).</summary>
@@ -39,9 +48,52 @@ public sealed class TwilioOptions
 }
 
 /// <summary>Sends the survey link by Email (Gmail SMTP), SMS or WhatsApp (Twilio), or "SMS + Email".</summary>
-public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactory http, ILogger<LinkSender> log) : ILinkSender
+public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactory http, ILogger<LinkSender> log) : ILinkSender, IUwNotifier
 {
     private readonly MessagingOptions _o = opt.Value;
+
+    public async Task<string> SendReviewRequestAsync(Claim c, string reportFullPath, string consoleUrl, CancellationToken ct)
+    {
+        var e = _o.Email;
+        if (string.IsNullOrWhiteSpace(_o.UwEmail)) return "UW email not set (UW_EMAIL) — see UW records";
+        if (!e.IsConfigured) return "Email not configured — see UW records";
+        try
+        {
+            static string H(string? x) => WebUtility.HtmlEncode(x ?? "");
+            var d = c.Dispute;
+            var body = $"""
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:620px;color:#111;line-height:1.5">
+<h2 style="margin:0 0 10px">Manual review requested — claim {H(c.ClaimNo)}</h2>
+<p><b>{H(c.CustomerName)}</b> signed the survey but says the report is not correct.</p>
+<table style="border-collapse:collapse">
+<tr><td style="padding:3px 12px 3px 0;color:#555">Policy</td><td>{H(c.PolicyNo)}</td></tr>
+<tr><td style="padding:3px 12px 3px 0;color:#555">Vehicle</td><td>{H($"{c.Vehicle.Make} {c.Vehicle.Model} {c.Vehicle.Year} · plate {c.Vehicle.PlateNo}")}</td></tr>
+<tr><td style="padding:3px 12px 3px 0;color:#555">Handler</td><td>{H(c.Handler)}</td></tr>
+<tr><td style="padding:3px 12px 3px 0;color:#555">What is wrong</td><td>{H(string.Join("; ", d?.Reasons ?? []))}</td></tr>
+<tr><td style="padding:3px 12px 3px 0;color:#555;vertical-align:top">Customer note</td><td style="white-space:pre-wrap">{H(string.IsNullOrWhiteSpace(d?.Note) ? "—" : d!.Note)}</td></tr>
+</table>
+<p>AI findings: {c.Findings.Count}{(c.AiReview is { } r ? $" · AI suggestion: {H(r.Recommendation)}" : "")}</p>
+<p>The signed report (photos, findings, location) is attached. Open it in a browser. Full record: <a href="{H(consoleUrl)}">{H(consoleUrl)}</a></p>
+</div>
+""";
+            using var mail = new MailMessage
+            {
+                From = new MailAddress(e.User, e.FromName),
+                Subject = $"Manual review requested — claim {c.ClaimNo} ({c.CustomerName})",
+                Body = body, IsBodyHtml = true, BodyEncoding = Encoding.UTF8, SubjectEncoding = Encoding.UTF8,
+            };
+            foreach (var to in _o.UwEmail.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) mail.To.Add(to);
+            if (File.Exists(reportFullPath)) mail.Attachments.Add(new Attachment(reportFullPath, "text/html") { Name = $"survey-{c.ClaimNo}.html" });
+            using var smtp = new SmtpClient(e.Host, e.Port) { EnableSsl = e.UseSsl, Credentials = new NetworkCredential(e.User, e.Password), Timeout = 60000 };
+            await smtp.SendMailAsync(mail, ct);
+            return $"Review request emailed to {_o.UwEmail}";
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "UW review email failed for {Claim}", c.ClaimNo);
+            return "UW email failed: " + Short(ex.GetBaseException().Message);
+        }
+    }
 
     public async Task<string> SendAsync(Claim c, string url, string message, CancellationToken ct)
     {

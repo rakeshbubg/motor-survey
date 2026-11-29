@@ -1,4 +1,4 @@
-/* Motor Self-Survey — shared styles. Mobile first; tuned for Android, iPhone and tablets. */
+/* Uni claims — shared styles. Mobile first; tuned for Android, iPhone and tablets. */
 :root{color-scheme:light dark;
   --bg:light-dark(#fff,#151514);--ink:light-dark(#111,#f1f1ec);--con:light-dark(#eeeeea,#262624);--con2:light-dark(#d8d8d4,#3a3a37);
   --mut:light-dark(#5e5e59,#a8a8a0);--yel:#ffe600;--red:light-dark(#c4291f,#ff6b5e);--ok:light-dark(#1d6b3a,#6fd39a);

@@ -1,4 +1,4 @@
-# ILAF Motor Self-Survey (.NET 10)
+# Uni claims — motor self-survey (.NET 10)
 
 Customer takes live, GPS-stamped photos of their car from a single-use link → AI checks for damage →
 customer reviews and signs → report + photos are filed in the ERP (Excel now, Odoo later) and UW is notified.

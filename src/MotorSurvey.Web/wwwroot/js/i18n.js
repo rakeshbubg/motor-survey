@@ -1,7 +1,7 @@
 // English / Arabic strings for the client survey (BR-14).
 window.I18N = {
  en: {
-  front: "FRONT", brand: "ILAF Takaful", brandSub: "Vehicle self-survey", langBtn: "العربية",
+  front: "FRONT", brand: "Uni claims", brandSub: "Vehicle self-survey · ILAF Takaful", langBtn: "العربية",
   steps: ["Consent", "Photos", "AI check", "Review & sign", "Done"],
   hello: "Hello {name}", title: "Vehicle survey for claim {claim}",
   intro: "You will take 12 live photos of your {car} ({plate}). Each photo is stamped with the date, time and your location. Our AI checks the photos for damage and prepares a report for you to sign.",
@@ -51,7 +51,7 @@ window.I18N = {
   slots: { front: "Front", fr: "Front-right corner", right: "Right side", rr: "Rear-right corner", rear: "Rear", rl: "Rear-left corner", left: "Left side", fl: "Front-left corner", top: "Top view (hold the phone up high)", plate: "Number plate / VIN", odo: "Odometer", close1: "Damage close-up (or the best side if no damage)", close2: "Damage close-up 2", close3: "Damage close-up 3" }
  },
  ar: {
-  front: "الأمام", brand: "إيلاف للتأمين التكافلي", brandSub: "المعاينة الذاتية للمركبة", langBtn: "English",
+  front: "الأمام", brand: "Uni claims", brandSub: "المعاينة الذاتية للمركبة · إيلاف للتأمين التكافلي", langBtn: "English",
   steps: ["الموافقة", "الصور", "الفحص", "المراجعة والتوقيع", "تم"],
   hello: "مرحباً {name}", title: "معاينة المركبة للمطالبة رقم {claim}",
   intro: "ستلتقط 12 صورة حية لمركبتك {car} (لوحة {plate}). تُختم كل صورة بالتاريخ والوقت وموقعك. يفحص الذكاء الاصطناعي الصور بحثاً عن الأضرار ويُعدّ تقريراً لتوقّعه.",

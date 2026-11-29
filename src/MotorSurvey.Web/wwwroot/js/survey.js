@@ -24,7 +24,7 @@
     $('#lang').textContent = L().langBtn;
     document.querySelectorAll('[data-t=brand]').forEach(e => e.firstChild.nodeValue = L().brand);
     document.querySelector('[data-t=brandSub]').textContent = L().brandSub;
-    document.title = `${L().brandSub} · ${L().brand}`;
+    document.title = `${L().brand} · ${L().brandSub}`;
   }
   $('#lang').onclick = () => { lang = lang === 'ar' ? 'en' : 'ar'; try { localStorage.setItem('ms-lang', lang); } catch { } applyLang(); render(); };
 

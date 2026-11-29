@@ -120,6 +120,7 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
 
     private static string Prompt(IReadOnlyList<(string ImagePath, Slots.Slot Slot)> photos, SurveyContext c) => $$"""
 You are a motor-insurance damage surveyor in Kuwait. You get {{photos.Count}} photos of ONE insured vehicle, each labelled with its capture position.
+Each photo has a dark band at the bottom with the capture date, time, GPS and claim number stamped by the survey app; it is not damage or tampering. Do not read it as part of the vehicle.
 Insured vehicle on the policy: {{c.Make}} {{c.Model}} {{(c.Year > 0 ? c.Year.ToString(CultureInfo.InvariantCulture) : "")}}, colour {{c.Colour}}, plate {{c.PlateNo}}. Incident date: {{c.IncidentDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "unknown"}}.
 For every photo:
 - List each visible exterior fault. "type" must be one of: "Scratch", "Minor dent", "Dent", "Other" (Other = cracked or broken lamp, glass crack, paint chip, bumper misalignment, tyre damage, missing part; say what in "note").

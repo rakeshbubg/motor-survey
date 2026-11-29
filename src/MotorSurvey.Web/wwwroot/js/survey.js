@@ -22,7 +22,7 @@
     document.documentElement.lang = lang;
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
     $('#lang').textContent = L().langBtn;
-    document.querySelectorAll('[data-t=brand]').forEach(e => e.firstChild.nodeValue = L().brand);
+    document.querySelectorAll('[data-t=brand]').forEach(e => e.textContent = L().brand);
     document.querySelector('[data-t=brandSub]').textContent = L().brandSub;
     document.title = `${L().brand} · ${L().brandSub}`;
   }
@@ -273,7 +273,7 @@
         if (!v.videoWidth) return;
         const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
         c.getContext('2d').drawImage(v, 0, 0);
-        close(); review(slot, c, true);
+        close(); review(slot, c, true, new Date());
       };
     } catch {
       close();
@@ -300,15 +300,59 @@
     if (mean < 45) issues.push('too dark'); if (mean > 220) issues.push('too bright'); if (sharp < 35) issues.push('blurry');
     return issues;
   }
-  function toJpeg(img, max = 1600, q = .85) {
+  function toJpeg(img, max = 1600, q = .85, lines = null) {
     const s = Math.min(1, max / Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
+    if (lines?.length) drawStamp(x, c.width, c.height, lines);
     return new Promise(r => c.toBlob(r, 'image/jpeg', q));
   }
 
-  async function review(slot, img, live) {
-    const issues = quality(img), blob = await toJpeg(img), url = URL.createObjectURL(blob);
+  // ---------- photo stamp (date, time, location burned into the image) ----------
+  let geoCache = null;
+  async function placeName(p) {
+    if (!p) return '';
+    if (geoCache && Math.abs(geoCache.lat - p.lat) < .002 && Math.abs(geoCache.lng - p.lng) < .002 && geoCache.lang === lang) return geoCache.name;
+    try {
+      const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 3000);
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=${p.lat}&lon=${p.lng}&accept-language=${lang === 'ar' ? 'ar,en' : 'en'}`, { signal: ac.signal });
+      clearTimeout(tm);
+      const j = await r.json(), a = j.address || {};
+      const name = [a.road || a.pedestrian || a.neighbourhood, a.suburb || a.city_district || a.quarter, a.city || a.town || a.village || a.state, a.country].filter(Boolean).filter((v, i, arr) => arr.indexOf(v) === i).join(', ') || j.display_name || '';
+      geoCache = { lat: p.lat, lng: p.lng, lang, name }; return name;
+    } catch { return ''; }
+  }
+  function stampLines(slot, at, p, place) {
+    const pad = n => String(n).padStart(2, '0'), off = -at.getTimezoneOffset();
+    const tz = 'GMT' + (off >= 0 ? '+' : '-') + pad(Math.floor(Math.abs(off) / 60)) + ':' + pad(Math.abs(off) % 60);
+    const date = `${pad(at.getDate())} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][at.getMonth()]} ${at.getFullYear()}`;
+    const time = `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())} ${tz}`;
+    const out = [`${date}  ${time}`];
+    if (place) out.push(place);
+    out.push(p ? `GPS ${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}${p.acc ? `  (±${p.acc} m)` : ''}` : 'GPS unavailable');
+    out.push(`${D.claimNo} · ${slotName(slot)} · Uni claims`);
+    return out;
+  }
+  function drawStamp(x, w, h, lines) {
+    const fs = Math.max(14, Math.round(Math.min(w, h) / 34)), lh = Math.round(fs * 1.3), padX = Math.round(fs * .7), padY = Math.round(fs * .55);
+    x.font = `600 ${fs}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+    const maxW = w - padX * 2, fit = [];
+    for (const ln of lines) {             // wrap long lines (addresses)
+      let cur = '';
+      for (const word of ln.split(' ')) { const t2 = cur ? cur + ' ' + word : word; if (x.measureText(t2).width > maxW && cur) { fit.push(cur); cur = word; } else cur = t2; }
+      if (cur) fit.push(cur);
+    }
+    const bh = fit.length * lh + padY * 2;
+    x.fillStyle = 'rgba(0,0,0,.58)'; x.fillRect(0, h - bh, w, bh);
+    x.fillStyle = '#FFE14D'; x.fillRect(0, h - bh, Math.max(4, Math.round(fs / 4)), bh);
+    x.textBaseline = 'top'; x.direction = 'ltr'; x.textAlign = 'left';
+    fit.forEach((ln, i) => { x.fillStyle = i === 0 ? '#FFE14D' : '#fff'; x.fillText(ln, padX, h - bh + padY + i * lh, maxW); });
+  }
+
+  async function review(slot, img, live, at = new Date()) {
+    const p = loc ? { ...loc } : null;
+    const issues = quality(img), lines = stampLines(slot, at, p, await placeName(p));
+    const blob = await toJpeg(img, 1600, .85, lines), url = URL.createObjectURL(blob);
     const ov = document.createElement('div'); ov.className = 'cam'; ov.setAttribute('role', 'dialog');
     ov.innerHTML = `<img class="pv" src="${url}" alt=""><div class="ctop"><b>${esc(slotName(slot))}</b></div>
       <div class="cbot"><span class="qmsg" role="status">${esc(t('checking'))}</span></div>`;
@@ -322,17 +366,18 @@
       <button ${issues.length ? 'class="y"' : ''} id="rt">${esc(t('retakeBtn'))}</button>
       ${canOverride ? `<button ${issues.length ? '' : 'class="y"'} id="ok">${esc(issues.length ? t('useReview') : t('usePhoto'))}</button>` : ''}`;
     ov.querySelector('#rt').onclick = () => { ov.remove(); URL.revokeObjectURL(url); live ? openCamera(slot) : chooseSource(slot); };
-    ov.querySelector('#ok')?.addEventListener('click', () => { ov.remove(); tries[slot.key] = 0; upload(slot, blob, url, live, issues); });
+    ov.querySelector('#ok')?.addEventListener('click', () => { ov.remove(); tries[slot.key] = 0; upload(slot, blob, url, live, issues, at, p); });
   }
 
-  async function upload(slot, blob, url, live, issues) {
+  async function upload(slot, blob, url, live, issues, at = new Date(), p = null) {
     if (D.requireGps && !loc) { if (!(await ensureLocation())) { upState[slot.key] = 'fail'; refreshSlot(slot.key); return; } }
     if (thumbs[slot.key]) URL.revokeObjectURL(thumbs[slot.key]);
     thumbs[slot.key] = url; upState[slot.key] = 'up'; refreshSlot(slot.key);
     const fd = new FormData();
     fd.append('slot', slot.key); fd.append('photo', blob, slot.key + '.jpg');
-    fd.append('capturedAt', new Date().toISOString()); fd.append('live', String(live));
-    if (loc) { fd.append('lat', loc.lat); fd.append('lng', loc.lng); fd.append('acc', loc.acc); }
+    fd.append('capturedAt', at.toISOString()); fd.append('live', String(live));
+    const g = p || loc;
+    if (g) { fd.append('lat', g.lat); fd.append('lng', g.lng); fd.append('acc', g.acc); }
     if (issues.length) { fd.append('quality', issues.join(', ')); fd.append('qualityOverride', 'true'); }
     try {
       const p = await api('/photos', { method: 'POST', body: fd });

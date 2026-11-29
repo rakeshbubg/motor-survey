@@ -37,7 +37,8 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px;bord
 .banner{padding:10px 12px;border-radius:6px;background:#fff4c2;margin-top:12px}
 @media print{.page{padding:0}h2{break-after:avoid}figure{break-inside:avoid} }
 </style></head><body><div class="page">
-<h1>Uni claims · Motor claim survey report</h1>
+<div style="margin-bottom:8px"><span style="display:inline-block;background:#ffe600;color:#111;font-weight:700;font-size:15px;padding:5px 14px;border-radius:999px">Uni claims</span></div>
+<h1>Motor claim survey report</h1>
 <div class="mut">ILAF Takaful</div>
 <div class="mut">Claim {{E(c.ClaimNo)}} · Policy {{E(c.PolicyNo)}} · Signed {{T(c.SignedAt)}}</div>
 """);

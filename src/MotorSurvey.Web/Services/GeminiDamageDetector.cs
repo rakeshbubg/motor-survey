@@ -13,12 +13,13 @@ public sealed class GeminiOptions
     public string ApiKey { get; set; } = "";
     /// <summary>Any Gemini model that accepts images. Free-tier models change over time: check ai.google.dev/gemini-api/docs/pricing.</summary>
     public string Model { get; set; } = "gemini-3.5-flash";
-    /// <summary>Empty = automatic: Vertex AI express mode for keys starting with "AQ.", otherwise the Gemini API.</summary>
+    /// <summary>Empty = Google's default address for the chosen service.</summary>
     public string BaseUrl { get; set; } = "";
-    /// <summary>"Auto" (default), "GeminiApi" (AI Studio keys, AIza...) or "Vertex" (Vertex AI express mode keys, AQ....).</summary>
+    /// <summary>"Auto" (default): Gemini API first; an "AQ." key the Gemini API refuses is tried on Vertex AI express mode.
+    /// "GeminiApi" or "Vertex" to force one. (AI Studio now issues "AQ." keys too, so the prefix alone can't tell them apart.)</summary>
     public string Mode { get; set; } = "Auto";
-    public bool UseVertex => Mode.Equals("Vertex", StringComparison.OrdinalIgnoreCase)
-        || (Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase) && ApiKey.Trim().StartsWith("AQ.", StringComparison.Ordinal));
+    public bool ForceVertex => Mode.Equals("Vertex", StringComparison.OrdinalIgnoreCase);
+    public bool CanFallBackToVertex => Mode.Equals("Auto", StringComparison.OrdinalIgnoreCase) && ApiKey.Trim().StartsWith("AQ.", StringComparison.Ordinal);
     public int TimeoutSeconds { get; set; } = 120;
 }
 
@@ -28,7 +29,8 @@ public sealed class GeminiOptions
 /// </summary>
 public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector
 {
-    public string Name => $"Gemini ({o.Model}{(o.UseVertex ? ", Vertex AI" : "")})";
+    private volatile bool _vertex = o.ForceVertex;   // learned on the first call in Auto mode
+    public string Name => $"Gemini ({o.Model}{(_vertex ? ", Vertex AI" : "")})";
     public bool IsReady => !string.IsNullOrWhiteSpace(o.ApiKey);
 
     public async Task<DetectionResult> DetectAsync(string imagePath, Slots.Slot slot, CancellationToken ct) =>
@@ -88,8 +90,20 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
 
     private async Task<string> CallAsync(string json, CancellationToken ct)
     {
-        // AI Studio keys (AIza...) -> Gemini API; Vertex AI express mode keys (AQ....) -> aiplatform.googleapis.com
-        var url = o.UseVertex
+        try { return await CallOnceAsync(json, _vertex, ct); }
+        catch (GeminiHttpException e) when (!_vertex && o.CanFallBackToVertex && e.Status is 400 or 401 or 403 or 404)
+        {
+            log.LogInformation("Gemini API refused the AQ. key ({Status}); trying Vertex AI express mode", e.Status);
+            try { var t = await CallOnceAsync(json, true, ct); _vertex = true; return t; }
+            catch (GeminiHttpException) { throw e; }   // report the Gemini API error: that is the likely key type
+        }
+    }
+
+    private sealed class GeminiHttpException(int status, string message) : InvalidOperationException(message) { public int Status { get; } = status; }
+
+    private async Task<string> CallOnceAsync(string json, bool vertex, CancellationToken ct)
+    {
+        var url = vertex
             ? $"{(string.IsNullOrWhiteSpace(o.BaseUrl) ? "https://aiplatform.googleapis.com" : o.BaseUrl.TrimEnd('/'))}/v1/publishers/google/models/{Uri.EscapeDataString(o.Model)}:generateContent"
             : $"{(string.IsNullOrWhiteSpace(o.BaseUrl) ? "https://generativelanguage.googleapis.com" : o.BaseUrl.TrimEnd('/'))}/v1beta/models/{Uri.EscapeDataString(o.Model)}:generateContent";
         for (int attempt = 1; ; attempt++)
@@ -114,7 +128,7 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
                 continue;
             }
             var msg = JsonNode.Parse(raw)?["error"]?["message"]?.ToString() ?? raw;
-            throw new InvalidOperationException($"Gemini {(int)resp.StatusCode}: {(msg.Length > 200 ? msg[..200] : msg)}");
+            throw new GeminiHttpException((int)resp.StatusCode, $"Gemini {(int)resp.StatusCode}: {(msg.Length > 200 ? msg[..200] : msg)}");
         }
     }
 

@@ -104,6 +104,9 @@ public sealed class ClaimService(
         await up.Data.CopyToAsync(ms, ct);
         var bytes = ms.ToArray();
         var (ext, mime) = Sniff(bytes) ?? throw new AppError(415, "Only JPEG, PNG or WebP photos are accepted");
+        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        if (c.Photos.Any(x => x.Slot != slot.Key && x.Sha256 == sha)) throw new AppError(400, "duplicate-photo");
+        if (up.QualityIssues?.Contains("blank", StringComparison.OrdinalIgnoreCase) == true) throw new AppError(400, "blank-photo");
         var id = Guid.NewGuid().ToString("N")[..12];
         ms.Position = 0;
         var path = await files.SaveAsync(c.ClaimNo, $"{slot.Key}_{id}{ext}", ms, ct);
@@ -111,7 +114,7 @@ public sealed class ClaimService(
         var photo = new Photo
         {
             Id = id, Slot = slot.Key, Label = slot.Label, Path = path, ContentType = mime, Size = bytes.Length,
-            Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)), ReceivedAt = Now,
+            Sha256 = sha, ReceivedAt = Now,
             CapturedAtClient = up.CapturedAt, LiveCamera = up.Live,
             Location = up.Lat is { } la && up.Lng is { } ln ? new GeoPoint(la, ln, up.Acc) : null,
             Quality = string.IsNullOrWhiteSpace(up.QualityIssues) ? "ok" : up.QualityIssues!, QualityOverride = up.QualityOverride,

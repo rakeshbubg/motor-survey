@@ -83,7 +83,13 @@ app.Use(async (ctx, next) =>
     }
 });
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Pages, styles and scripts: browsers must re-check on every load (cheap 304 when unchanged), so an update shows at once.
+// The big TensorFlow/COCO libraries in /lib rarely change and stay cached for a week.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = c => c.Context.Response.Headers.CacheControl =
+        c.Context.Request.Path.StartsWithSegments("/lib") ? "public,max-age=604800" : "no-cache",
+});
 // The car-check model's weight files have no extension ("group1-shard1of2"): serve them from this one folder only.
 var modelDir = Path.Combine(app.Environment.WebRootPath, "lib", "coco-ssd-lite");
 if (Directory.Exists(modelDir))

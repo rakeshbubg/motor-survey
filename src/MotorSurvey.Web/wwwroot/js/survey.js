@@ -287,13 +287,19 @@
     catch { return await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); }); }
   }
 
-  function quality(img) {
+  function quality(img, slot) {
     const w = 200, h = Math.max(2, Math.round(200 * img.height / img.width));
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, w, h);
     const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h); let sum = 0;
     for (let i = 0; i < w * h; i++) { g[i] = .299 * d[i * 4] + .587 * d[i * 4 + 1] + .114 * d[i * 4 + 2]; sum += g[i]; }
     const mean = sum / (w * h); let m = 0, m2 = 0, n = 0;
+    const sorted = Float32Array.from(g).sort(), med = sorted[sorted.length >> 1];
+    let same = 0; for (let i = 0; i < w * h; i++) if (Math.abs(g[i] - med) < 14) same++;
+    // black frame / covered lens anywhere; "camera off" placeholder (one flat colour) only on whole-car positions,
+    // because a close-up of a plain panel, the plate or the odometer can legitimately be mostly one colour
+    const wholeCar = slot && !/^(close|plate|odo)/.test(slot.key);
+    if (mean < 14 || (wholeCar && same / (w * h) > .92)) return ['blank'];
     for (let y = 1; y < h - 1; y++) for (let xx = 1; xx < w - 1; xx++) { const i = y * w + xx, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; m += l; m2 += l * l; n++; }
     const sharp = n ? m2 / n - (m / n) ** 2 : 0, issues = [];
     if (img.width < 640 || img.height < 480) issues.push('low resolution');
@@ -351,7 +357,7 @@
 
   async function review(slot, img, live, at = new Date()) {
     const p = loc ? { ...loc } : null;
-    const issues = quality(img), lines = stampLines(slot, at, p, await placeName(p));
+    const issues = quality(img, slot), lines = stampLines(slot, at, p, await placeName(p));
     const blob = await toJpeg(img, 1600, .85, lines), url = URL.createObjectURL(blob);
     const ov = document.createElement('div'); ov.className = 'cam'; ov.setAttribute('role', 'dialog');
     ov.innerHTML = `<img class="pv" src="${url}" alt=""><div class="ctop"><b>${esc(slotName(slot))}</b></div>
@@ -360,8 +366,8 @@
     const car = await carCheck(slot, img);
     if (!car.ok) issues.push('no car detected');
     if (issues.length) tries[slot.key] = (tries[slot.key] || 0) + 1;
-    const noCar = !car.ok, canOverride = !issues.length || tries[slot.key] >= 2;
-    const qtxt = noCar ? t('noCar') : issues.length ? t('qMsg', { issues: issues.map(i => L().q[i] || i).join(lang === 'ar' ? '، ' : ', ') }) : '';
+    const blank = issues.includes('blank'), noCar = !car.ok && !blank, canOverride = !blank && (!issues.length || tries[slot.key] >= 2);
+    const qtxt = blank ? t('blank') : noCar ? t('noCar') : issues.length ? t('qMsg', { issues: issues.map(i => L().q[i] || i).join(lang === 'ar' ? '، ' : ', ') }) : '';
     ov.querySelector('.cbot').innerHTML = `${qtxt ? `<span class="qmsg" role="alert">${esc(qtxt)}</span>` : ''}
       <button ${issues.length ? 'class="y"' : ''} id="rt">${esc(t('retakeBtn'))}</button>
       ${canOverride ? `<button ${issues.length ? '' : 'class="y"'} id="ok">${esc(issues.length ? t('useReview') : t('usePhoto'))}</button>` : ''}`;
@@ -386,6 +392,8 @@
     } catch (e) {
       if (e.status === 410 || e.status === 404) return fail(e);
       if (e.code === 'gps-required') { loc = null; alertBox(t('gpsLost')); }
+      else if (e.code === 'blank-photo') alertBox(t('blank'));
+      else if (e.code === 'duplicate-photo') alertBox(t('dupPhoto'));
       upState[slot.key] = 'fail';
     }
     refreshSlot(slot.key);

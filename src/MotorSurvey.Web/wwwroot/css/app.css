@@ -187,3 +187,37 @@ button.danger{border-color:var(--red);color:var(--red)}
 td.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .modal select{width:100%;min-height:48px;padding:10px 12px;border-radius:12px;border:1px solid var(--con2);background:var(--bg);color:var(--ink);font:inherit;margin-top:4px}
 .kv .pill{width:fit-content;display:inline-flex}
+/* ---- profile menu ---- */
+.menu-wrap{position:relative}
+.who-btn{display:flex;align-items:center;gap:10px;border:1px solid var(--con2);background:var(--bg);min-height:48px;padding:4px 10px 4px 14px;border-radius:999px;text-align:end}
+.who-btn:hover{border-color:var(--ink)}
+.who-txt{display:grid;line-height:1.25}.who-txt b{font-size:14px}.who-txt small{font-size:12px;color:var(--mut);font-weight:400}
+.chev{font-size:12px;color:var(--mut)}
+.av{width:38px;height:38px;border-radius:50%;flex:none;display:grid;place-items:center;background:var(--yel);color:#111;font-weight:700;font-size:14px;object-fit:cover}
+.av.big{width:72px;height:72px;font-size:24px}
+.menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:200px;background:var(--bg);border:1px solid var(--con2);border-radius:12px;padding:6px;box-shadow:0 10px 30px rgba(0,0,0,.12);display:grid}
+.menu button{justify-content:flex-start;border:0;min-height:40px;font-size:15px;border-radius:8px;width:100%}
+.menu button:hover,.menu button:focus-visible{background:var(--con)}
+.menu hr{border:0;border-top:1px solid var(--con2);margin:4px 0}
+.danger-txt{color:var(--red)!important}
+/* ---- UW records tiles ---- */
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px}
+.tiles button{display:grid;justify-items:start;gap:2px;min-height:72px;padding:10px 14px;border:1.5px solid var(--con2);border-radius:12px;background:var(--con);text-align:start}
+.tiles button span{font-size:13px;color:var(--mut)}.tiles button b{font-size:24px;line-height:1.1}
+.tiles button.t-pend b{color:var(--red)}.tiles button.t-done b{color:var(--ok)}
+.tiles button[aria-selected=true]{background:var(--yel);border-color:#111;color:#111}.tiles button[aria-selected=true] span{color:#111}
+@media (max-width:640px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.who-txt{display:none}.who-btn{padding:4px 8px}}
+.tiles button{justify-content:stretch;align-content:center}
+@media (min-width:900px){body.staff .top{flex-wrap:nowrap;gap:18px}body.staff .top nav{margin-inline-start:auto}body.staff .brand small{max-width:380px}body.staff .who{flex-wrap:nowrap}}
+.save-box{border:2px solid #111;background:var(--bg);border-radius:var(--r);padding:14px 16px;margin:14px 0}
+.save-box h2{margin:0 0 4px;font-size:19px}
+.save-box .count{font-weight:700;margin:0 0 8px}
+.acct.wide{width:min(620px,100%)!important}
+.modal textarea,#brandF textarea{width:100%;margin-top:4px;padding:10px 12px;border-radius:10px;border:1px solid var(--con2);background:var(--bg);color:var(--ink);font:inherit;font-size:15px;resize:vertical}
+.logo-box{width:170px;height:60px;border:1px dashed var(--con2);border-radius:10px;display:grid;place-items:center;padding:6px;background:#fff}
+.logo-box img{max-width:100%;max-height:100%;object-fit:contain}
+.modal .card.acct{max-height:92vh;overflow:auto}
+body.staff .top nav a{white-space:nowrap}
+body.staff .who .co-logo{height:30px;max-width:90px}
+@media (min-width:900px){body.staff .brand small{max-width:300px}}
+@media (max-width:1180px){body.staff .who .co-logo{display:none}}

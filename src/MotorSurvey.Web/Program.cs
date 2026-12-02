@@ -206,7 +206,19 @@ object ClientView(Claim c, SurveyOptions o) => new
     c.AiStatus, c.AiMessage, c.Flagged, c.Findings, c.Checks, o.AllowFileFallback, o.AllowGallery, o.RequireGps, o.MaxPhotoMb,
     company = new { name = c.CompanyName, nameAr = c.CompanyNameAr, logo = $"/api/brand/{c.CompanyId}/logo" },
 };
-s.MapGet("", async (string token, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) => Results.Ok(ClientView(await svc.OpenAsync(token, ct), o.Value)));
+s.MapGet("", async (string token, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) =>
+{
+    var c = await svc.ViewAsync(token, ct);
+    return Results.Ok(c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed ? DoneView(c) : ClientView(c, o.Value));
+});
+// after signing: what the "save your PDF" page needs (the link closes 15 minutes after signing)
+static string MaskMail(string? e) { if (string.IsNullOrWhiteSpace(e)) return ""; var at = e.IndexOf('@'); return at <= 1 ? e : e[0] + new string('•', Math.Min(5, at - 1)) + e[at..]; }
+object DoneView(Claim c) => new
+{
+    c.ClaimNo, c.CustomerName, c.Status, c.Language, company = new { name = c.CompanyName, nameAr = c.CompanyNameAr, logo = $"/api/brand/{c.CompanyId}/logo" },
+    done = new { c.ClaimNo, c.Status, c.ReportHash, filed = c.Status == ClaimStatus.Filed, disputed = c.Dispute != null,
+                 closesAt = ClaimService.ClosesAt(c), emailTo = MaskMail(c.Email), emailNote = c.CustomerNotice },
+};
 s.MapPost("/consent", async (string token, ConsentRequest req, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) => Results.Ok(ClientView(await svc.ConsentAsync(token, req, ct), o.Value)));
 s.MapPost("/photos", async (string token, HttpRequest http, ClaimService svc, CancellationToken ct) =>
 {
@@ -228,9 +240,10 @@ s.MapPost("/analyze", async (string token, ClaimService svc, IOptions<SurveyOpti
 s.MapPost("/sign", async (string token, SignRequest req, HttpRequest http, ClaimService svc, CancellationToken ct) =>
 {
     var c = await svc.SignAsync(token, req, BaseUrl(http), ct);
-    return Results.Ok(new { c.ClaimNo, c.Status, c.ReportHash, c.Handler, c.Flagged, filed = c.Status == ClaimStatus.Filed, disputed = c.Dispute != null });
+    return Results.Ok(new { c.ClaimNo, c.Status, c.ReportHash, c.Handler, c.Flagged, filed = c.Status == ClaimStatus.Filed, disputed = c.Dispute != null,
+        closesAt = ClaimService.ClosesAt(c), emailTo = MaskMail(c.Email) });
 });
-// customer's copy of the report: draft before signing, signed copy for 7 days after
+// customer's copy of the report: draft before signing, signed copy for 15 minutes after
 s.MapGet("/report", async (string token, bool? download, string? lang, ClaimService svc, ReportBuilder reports, CancellationToken ct) =>
 {
     var c = await svc.CustomerReportClaimAsync(token, ct);
@@ -259,6 +272,8 @@ var staff = app.MapGroup("/api/staff").AddEndpointFilter(async (ctx, next) =>
         return Results.Json(new { error = "license-expired" }, statusCode: 402);
     if (path.StartsWith("/api/staff/erp", StringComparison.OrdinalIgnoreCase) && !session.IsAdmin)
         return Results.Json(new { error = "Only your company admin can change the ERP connection." }, statusCode: 403);
+    if (path.StartsWith("/api/staff/branding", StringComparison.OrdinalIgnoreCase) && !session.IsAdmin)
+        return Results.Json(new { error = "Only your company admin can change the report branding." }, statusCode: 403);
     return await next(ctx);
 });
 Session Me(HttpContext h) => (Session)h.Items["session"]!;
@@ -266,9 +281,97 @@ ErpManager Erp(HttpContext h, ErpRegistry erps) => erps.Get(Me(h).CompanyId!);
 staff.MapGet("/me", (HttpContext h, UserStore users, CompanyStore companies) =>
 {
     var m = Me(h); var u = users.Find(m.Username); var c = companies.Get(m.CompanyId);
-    return Results.Ok(new { m.Username, m.DisplayName, u?.Email, m.Role, admin = m.IsAdmin, mustChange = u?.MustChangePassword == true,
-        company = c is null ? null : CompanyInfo(c), license = c is null ? null : LicenseInfo(c) });
+    return u is null ? Results.Json(new { error = "login" }, statusCode: 401) : Results.Ok(MeInfo(u, c));
 });
+// ---- my profile: photo, full name, username, email ID
+string AvatarPath(string username) => Path.Combine(dataDir, "avatars", username.ToLowerInvariant() + ".img");
+object MeInfo(StaffUser u, Company? c) => new { u.Username, u.DisplayName, u.Email, u.Role, admin = u.Role == Roles.CompanyAdmin, mustChange = u.MustChangePassword,
+    photo = u.HasPhoto ? $"/api/staff/me/photo?v={u.HasPhoto.GetHashCode()}{DateTime.UtcNow.Ticks % 100000}" : null,
+    company = c is null ? null : CompanyInfo(c), license = c is null ? null : LicenseInfo(c) };
+staff.MapPut("/me/profile", (ProfileSave r, HttpContext h, UserStore users, CompanyStore companies, AuthService auth) =>
+{
+    var me = Me(h); var u = users.Find(me.Username) ?? throw new AppError(401, "login");
+    var full = (r.FullName ?? "").Trim(); var name = (r.Username ?? "").Trim(); var email = (r.Email ?? "").Trim();
+    if (full.Length is < 2 or > 80) throw new AppError(400, "Enter your full name.");
+    if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"^[A-Za-z0-9._-]{3,40}$")) throw new AppError(400, "Username: 3–40 letters, numbers, dot, dash or underscore.");
+    if (!ValidEmail(email)) throw new AppError(400, "Enter a valid email ID.");
+    var others = users.All().Where(x => !x.Username.Equals(u.Username, StringComparison.OrdinalIgnoreCase)).ToList();
+    if (others.Any(x => x.Username.Equals(name, StringComparison.OrdinalIgnoreCase) || x.Email.Equals(name, StringComparison.OrdinalIgnoreCase))) throw new AppError(400, "That username is already taken.");
+    if (others.Any(x => x.Email.Equals(email, StringComparison.OrdinalIgnoreCase) || x.Username.Equals(email, StringComparison.OrdinalIgnoreCase))) throw new AppError(400, "That email ID is already used by another user.");
+    var oldName = u.Username; string? token = null;
+    if (!name.Equals(oldName, StringComparison.Ordinal))
+    {
+        if (u.HasPhoto && File.Exists(AvatarPath(oldName)) && !name.Equals(oldName, StringComparison.OrdinalIgnoreCase)) File.Move(AvatarPath(oldName), AvatarPath(name), true);
+        users.Delete(oldName); u.Username = name;
+        token = auth.Issue(new Session(u.Username, full, u.Role, u.CompanyId));
+    }
+    u.DisplayName = full; u.Email = email; users.Upsert(u);
+    return Results.Ok(new { token, me = MeInfo(u, companies.Get(u.CompanyId)) });
+});
+staff.MapPost("/me/photo", async (HttpRequest http, HttpContext h, UserStore users, CompanyStore companies, CancellationToken ct) =>
+{
+    var u = users.Find(Me(h).Username) ?? throw new AppError(401, "login");
+    var f = (await http.ReadFormAsync(ct)).Files.GetFile("photo") ?? throw new AppError(400, "Choose a photo");
+    if (f.Length > 2 * 1024 * 1024) throw new AppError(400, "The photo must be under 2 MB");
+    using var ms = new MemoryStream(); await f.CopyToAsync(ms, ct);
+    if (SniffImage(ms.ToArray()) is null) throw new AppError(400, "Use a PNG, JPG or WebP image");
+    Directory.CreateDirectory(Path.Combine(dataDir, "avatars"));
+    await File.WriteAllBytesAsync(AvatarPath(u.Username), ms.ToArray(), ct);
+    u.HasPhoto = true; users.Upsert(u);
+    return Results.Ok(MeInfo(u, companies.Get(u.CompanyId)));
+}).DisableAntiforgery();
+staff.MapDelete("/me/photo", (HttpContext h, UserStore users, CompanyStore companies) =>
+{
+    var u = users.Find(Me(h).Username) ?? throw new AppError(401, "login");
+    if (File.Exists(AvatarPath(u.Username))) File.Delete(AvatarPath(u.Username));
+    u.HasPhoto = false; users.Upsert(u);
+    return Results.Ok(MeInfo(u, companies.Get(u.CompanyId)));
+});
+staff.MapGet("/me/photo", (HttpContext h, UserStore users) =>
+{
+    var u = users.Find(Me(h).Username);
+    if (u is not { HasPhoto: true } || !File.Exists(AvatarPath(u.Username))) return Results.NotFound();
+    var b = File.ReadAllBytes(AvatarPath(u.Username));
+    return Results.File(b, SniffImage(b) ?? "application/octet-stream");
+});
+// ---- report branding: company logo + footer on every report page (company admin here, UBG admin in /api/ubg)
+static string CleanFooter(string? t, string what)
+{
+    var lines = (t ?? "").Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+    if (lines.Count > 3) throw new AppError(400, $"The {what} footer can have up to 3 lines.");
+    var s2 = string.Join("\n", lines);
+    if (s2.Length > 400) throw new AppError(400, $"The {what} footer is too long (400 characters at most).");
+    return s2;
+}
+object BrandingInfo(Company c) => new { c.Id, c.Name, logo = c.HasLogo ? $"/api/brand/{c.Id}/logo" : null, c.FooterEn, c.FooterAr, showClaim = c.FooterShowClaim,
+    defaultEn = ReportRenderer.DefaultFooter(c, false), defaultAr = ReportRenderer.DefaultFooter(c, true) };
+Company SaveBranding(Company c, BrandingSave r, CompanyStore cs)
+{
+    c.FooterEn = CleanFooter(r.FooterEn, "English"); c.FooterAr = CleanFooter(r.FooterAr, "Arabic"); c.FooterShowClaim = r.ShowClaim ?? true;
+    cs.Upsert(c); return c;
+}
+async Task<Company> SaveLogo(Company c, HttpRequest http, CompanyStore cs, CancellationToken ct)
+{
+    var f = (await http.ReadFormAsync(ct)).Files.GetFile("logo") ?? throw new AppError(400, "Choose a logo image");
+    if (f.Length > 1024 * 1024) throw new AppError(400, "The logo must be under 1 MB");
+    using var ms = new MemoryStream(); await f.CopyToAsync(ms, ct);
+    if (SniffImage(ms.ToArray()) is null) throw new AppError(400, "Use a PNG, JPG or WebP image");
+    await File.WriteAllBytesAsync(cs.LogoPath(c.Id), ms.ToArray(), ct);
+    c.HasLogo = true; cs.Upsert(c); return c;
+}
+// preview: the company's latest claim rendered as the customer's report
+async Task<IResult> BrandingPreview(string companyId, string? lang, IClaimStore store, ReportBuilder reports, CancellationToken ct)
+{
+    var c = (await store.ListAsync(ct)).Where(x => x.CompanyId == companyId).OrderByDescending(x => x.Photos.Count > 0).ThenByDescending(x => x.CreatedAt).FirstOrDefault();
+    if (c is null) return Results.Content("<p style=\"font-family:Arial;padding:24px\">No claims yet. The preview uses this company's latest claim.</p>", "text/html; charset=utf-8");
+    return Results.Content(await reports.HtmlAsync(c, forCustomer: true, lang: lang == "ar" ? "ar" : "en", forPdf: false, ct), "text/html; charset=utf-8");
+}
+Company MyCompany(HttpContext h, CompanyStore cs) => cs.Get(Me(h).CompanyId) ?? throw new AppError(404, "Company not found");
+staff.MapGet("/branding", (HttpContext h, CompanyStore cs) => Results.Ok(BrandingInfo(MyCompany(h, cs))));
+staff.MapPut("/branding", (BrandingSave r, HttpContext h, CompanyStore cs) => Results.Ok(BrandingInfo(SaveBranding(MyCompany(h, cs), r, cs))));
+staff.MapPost("/branding/logo", async (HttpRequest http, HttpContext h, CompanyStore cs, CancellationToken ct) => Results.Ok(BrandingInfo(await SaveLogo(MyCompany(h, cs), http, cs, ct)))).DisableAntiforgery();
+staff.MapDelete("/branding/logo", (HttpContext h, CompanyStore cs) => { var c = MyCompany(h, cs); c.HasLogo = false; cs.Upsert(c); return Results.Ok(BrandingInfo(c)); });
+staff.MapGet("/branding/preview", (string? lang, HttpContext h, CompanyStore cs, IClaimStore store, ReportBuilder reports, CancellationToken ct) => BrandingPreview(MyCompany(h, cs).Id, lang, store, reports, ct));
 staff.MapGet("/info", (HttpContext h, ErpRegistry erps, IDamageDetector det, IOptions<SurveyOptions> o, IOptions<MessagingOptions> m) =>
     Results.Ok(new { erp = Erp(h, erps).Name, ai = det.Name, aiReady = det.IsReady, o.Value.LinkValidHours, o.Value.ReviewConfidence,
         email = m.Value.Email.IsConfigured, sms = m.Value.Twilio.IsConfigured }));
@@ -283,17 +386,41 @@ staff.MapPost("/claims/{no}/resend", async (string no, HttpRequest http, ClaimSe
     var (c, link, msg) = await svc.ResendAsync(no, BaseUrl(http), Me(http.HttpContext), ct);
     return Results.Ok(new { claim = Summary(c), link, message = msg });
 });
-staff.MapGet("/claims", async (string? q, DateOnly? from, DateOnly? to, string? status, IClaimStore store, HttpContext h, CancellationToken ct) =>
+// claims list filters (shared by the list and the Excel export)
+async Task<List<Claim>> FindClaims(IClaimStore store, Session me, string? q, DateOnly? from, DateOnly? to, string? status, string? uw, CancellationToken ct)
 {
-    var me = Me(h);
     static string N(string? x) => new((x ?? "").ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
     var nq = N(q);
-    var list = (await store.ListAsync(ct)).Where(c => c.CompanyId == me.CompanyId &&
+    return (await store.ListAsync(ct)).Where(c => c.CompanyId == me.CompanyId &&
         (nq == "" || new[] { c.ClaimNo, c.PolicyNo, c.CustomerName, c.Vehicle.PlateNo, c.Vehicle.Vin }.Any(x => N(x).Contains(nq))) &&
-        (from == null || DateOnly.FromDateTime(c.CreatedAt.UtcDateTime) >= from) && (to == null || DateOnly.FromDateTime(c.CreatedAt.UtcDateTime) <= to) &&
+        (from == null || DateOnly.FromDateTime(c.CreatedAt.ToOffset(TimeSpan.FromHours(3)).DateTime) >= from) &&
+        (to == null || DateOnly.FromDateTime(c.CreatedAt.ToOffset(TimeSpan.FromHours(3)).DateTime) <= to) &&
+        (string.IsNullOrWhiteSpace(uw) || string.Equals(c.Handler.Trim(), uw.Trim(), StringComparison.OrdinalIgnoreCase)) &&
         (status switch { "flag" => c.Flagged && !c.Reviewed && c.Status == ClaimStatus.Filed, "filed" => c.Status == ClaimStatus.Filed,
-                         "open" => c.Status < ClaimStatus.Filed, "erp" => c.Status == ClaimStatus.ErpFailed, _ => true }));
-    return Results.Ok(list.Take(500).Select(Summary));
+                         "erp" => c.Status == ClaimStatus.ErpFailed,
+                         "pending" or "completed" or "open" => Bucket(c) == status, _ => true }))
+        .OrderByDescending(c => c.CreatedAt).ToList();
+}
+staff.MapGet("/claims", async (string? q, DateOnly? from, DateOnly? to, string? status, string? uw, IClaimStore store, HttpContext h, CancellationToken ct) =>
+    Results.Ok((await FindClaims(store, Me(h), q, from, to, status, uw, ct)).Take(1000).Select(Summary)));
+// UW handler names used on this company's claims (for the filter)
+staff.MapGet("/claims/handlers", async (IClaimStore store, HttpContext h, CancellationToken ct) =>
+    Results.Ok((await store.ListAsync(ct)).Where(c => c.CompanyId == Me(h).CompanyId && !string.IsNullOrWhiteSpace(c.Handler))
+        .Select(c => c.Handler.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)));
+// Excel export of the filtered claims (download link carries ?k=token)
+staff.MapGet("/claims/export", async (string? q, DateOnly? from, DateOnly? to, string? status, string? uw, IClaimStore store, CompanyStore companies, HttpContext h, CancellationToken ct) =>
+{
+    var me = Me(h); var list = await FindClaims(store, me, q, from, to, status, uw, ct);
+    string[] head = ["Claim no", "Policy no", "Customer", "Mobile", "Email", "Vehicle", "Plate", "VIN", "UW handler", "Created", "Survey status", "Result",
+                     "Photos", "Findings", "AI recommendation", "Customer asked for manual review", "Reviewed on", "Review note", "ERP reference", "Filed on"];
+    var rows = list.Select(c => (IReadOnlyList<object?>)new object?[] {
+        c.ClaimNo, c.PolicyNo, c.CustomerName, c.Mobile, c.Email, $"{c.Vehicle.Make} {c.Vehicle.Model} {c.Vehicle.Year}".Trim(), c.Vehicle.PlateNo, c.Vehicle.Vin,
+        c.Handler, c.CreatedAt, StatusText(c), BucketText(Bucket(c)), c.Photos.Count, c.Findings.Count, c.AiReview?.Recommendation,
+        c.Dispute != null ? "Yes" : "No", c.ReviewedAt, c.ReviewNote, c.ErpRef, c.FiledAt });
+    var co = companies.Get(me.CompanyId);
+    var bytes = XlsxWriter.Build("Claims", head, rows, [16, 20, 24, 16, 26, 26, 12, 20, 20, 18, 18, 18, 8, 9, 18, 14, 18, 30, 16, 18]);
+    var name = $"claims-{(co?.Name ?? "export").Replace(' ', '-')}-{DateTime.UtcNow.AddHours(3):yyyy-MM-dd}.xlsx";
+    return Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
 });
 staff.MapGet("/claims/{no}", async (string no, HttpRequest http, ClaimService svc, CancellationToken ct) =>
 {
@@ -427,7 +554,7 @@ staff.MapPost("/erp/excel", async (HttpRequest http, ErpRegistry erps, Cancellat
 var ubg = app.MapGroup("/api/ubg").AddEndpointFilter(async (ctx, next) =>
 {
     var http = ctx.HttpContext; var sp = http.RequestServices;
-    var me = sp.GetRequiredService<AuthService>().Validate(http.Request.Headers["X-Staff-Key"].FirstOrDefault());
+    var me = sp.GetRequiredService<AuthService>().Validate(http.Request.Headers["X-Staff-Key"].FirstOrDefault() ?? http.Request.Query["k"].FirstOrDefault());
     if (me is not { IsUbg: true }) return Results.Json(new { error = "login" }, statusCode: 401);
     http.Items["session"] = me;
     if (!(http.Request.Path.Value ?? "").StartsWith("/api/ubg/me", StringComparison.OrdinalIgnoreCase)
@@ -440,7 +567,8 @@ static bool ValidEmail(string? e) { try { return !string.IsNullOrWhiteSpace(e) &
 object UserRow(StaffUser u) => new { u.Username, u.Email, fullName = u.DisplayName, u.Role, u.Active, u.CreatedAt, u.LastLogin,
     locked = u.LockedUntil > DateTimeOffset.UtcNow, mustChange = u.MustChangePassword };
 object CompanyRow(Company c, UserStore users) => new { c.Id, c.Name, c.NameAr, c.ContactEmail, logo = c.HasLogo ? $"/api/brand/{c.Id}/logo" : null,
-    c.LicenseKey, c.LicenseIssued, c.LicenseExpires, c.DaysLeft, c.Status, users = users.OfCompany(c.Id).Count, maxUsers = CompanyStore.MaxUsers, c.CreatedAt };
+    c.LicenseKey, c.LicenseIssued, c.LicenseExpires, c.DaysLeft, c.Status, users = users.OfCompany(c.Id).Count, maxUsers = CompanyStore.MaxUsers, c.CreatedAt,
+    c.FooterEn, c.FooterAr, c.FooterShowClaim, defaultEn = ReportRenderer.DefaultFooter(c, false), defaultAr = ReportRenderer.DefaultFooter(c, true) };
 Company Co(CompanyStore cs, string id) => cs.Get(id) is { Deleted: false } c ? c : throw new AppError(404, "Company not found");
 
 ubg.MapGet("/me", (HttpContext h, UserStore users) => { var u = users.Find(Me(h).Username)!; return Results.Ok(new { u.Username, u.DisplayName, u.Email, mustChange = u.MustChangePassword }); });
@@ -482,6 +610,8 @@ ubg.MapPost("/companies/{id}/logo", async (string id, HttpRequest http, CompanyS
     return Results.Ok(CompanyRow(c, us));
 }).DisableAntiforgery();
 ubg.MapDelete("/companies/{id}/logo", (string id, CompanyStore cs, UserStore us) => { var c = Co(cs, id); c.HasLogo = false; cs.Upsert(c); return Results.Ok(CompanyRow(c, us)); });
+ubg.MapPut("/companies/{id}/branding", (string id, BrandingSave r, CompanyStore cs, UserStore us) => Results.Ok(CompanyRow(SaveBranding(Co(cs, id), r, cs), us)));
+ubg.MapGet("/companies/{id}/branding/preview", (string id, string? lang, CompanyStore cs, IClaimStore store, ReportBuilder reports, CancellationToken ct) => BrandingPreview(Co(cs, id).Id, lang, store, reports, ct));
 ubg.MapPost("/companies/{id}/license/renew", (string id, CompanyStore cs, UserStore us) => { var c = Co(cs, id); cs.IssueLicense(c); cs.Upsert(c); return Results.Ok(CompanyRow(c, us)); });
 ubg.MapPost("/companies/{id}/license/expiry", (string id, ExpiryRequest r, CompanyStore cs, UserStore us) =>
 {
@@ -527,9 +657,24 @@ static object Summary(Claim c) => new
     c.ClaimNo, c.PolicyNo, c.CustomerName, c.Mobile, c.Email, plate = c.Vehicle.PlateNo, vin = c.Vehicle.Vin,
     vehicle = $"{c.Vehicle.Make} {c.Vehicle.Model} {c.Vehicle.Year}", c.Handler, c.Channel, c.LastDelivery, c.CreatedAt, c.ExpiresAt, c.Status,
     photos = c.Photos.Count, findings = c.Findings.Count, c.Flagged, c.Reviewed, disputed = c.Dispute != null, aiRec = c.AiReview?.Recommendation, c.ErpRef, c.ErpError, c.FiledAt, c.AiStatus,
+    bucket = Bucket(c),
+};
+// pending = waiting for the underwriter (flagged, customer asked for review, or ERP upload failed); completed = filed and done; open = survey not finished
+static string Bucket(Claim c) =>
+    c.Status == ClaimStatus.ErpFailed || (c.Status == ClaimStatus.Filed && (c.Flagged || c.Dispute != null) && !c.Reviewed) ? "pending"
+    : c.Status == ClaimStatus.Filed ? "completed" : "open";
+static string BucketText(string b) => b switch { "pending" => "Pending UW review", "completed" => "Completed", _ => "Survey not finished" };
+static string StatusText(Claim c) => c.Status switch
+{
+    ClaimStatus.LinkSent => c.ExpiresAt < DateTimeOffset.UtcNow ? "Link expired" : "Link sent",
+    ClaimStatus.InSurvey => c.ExpiresAt < DateTimeOffset.UtcNow ? "Link expired" : "Survey in progress",
+    ClaimStatus.Analysing => "AI check running", ClaimStatus.ReadyToSign => "Waiting for signature",
+    ClaimStatus.Filed => "Filed", ClaimStatus.ErpFailed => "ERP upload failed", _ => c.Status.ToString(),
 };
 
 public sealed record ReviewRequest(string? Note);
+public sealed record BrandingSave(string? FooterEn, string? FooterAr, bool? ShowClaim);
+public sealed record ProfileSave(string? FullName, string? Username, string? Email);
 public sealed record ErpConfigRequest(string Provider, OdooOptions? Odoo, string? ApiKey);
 public partial class Program;
 

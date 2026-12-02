@@ -73,6 +73,21 @@ public sealed class ClaimService(
     }
 
     // ---------- client survey ----------
+    /// <summary>After signing, the link stays open this long so the customer can save their PDF; then it closes.</summary>
+    public static readonly TimeSpan SaveWindow = TimeSpan.FromMinutes(15);
+    public static DateTimeOffset ClosesAt(Claim c) => (c.SignedAt ?? c.FiledAt ?? c.CreatedAt) + SaveWindow;
+
+    /// <summary>Opening the link: the survey while it runs, or the "save your PDF" page for 15 minutes after signing.</summary>
+    public async Task<Claim> ViewAsync(string token, CancellationToken ct)
+    {
+        var c = await store.FindByTokenAsync(token, ct) ?? throw new AppError(404, "link-invalid");
+        EnsureCompanyActive(c);
+        if (c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed)
+            return Now <= ClosesAt(c) ? c : throw new AppError(410, "link-used");
+        if (Now >= c.ExpiresAt) throw new AppError(410, "link-expired");
+        return c;
+    }
+
     public async Task<Claim> OpenAsync(string token, CancellationToken ct)
     {
         var c = await store.FindByTokenAsync(token, ct) ?? throw new AppError(404, "link-invalid");
@@ -391,13 +406,13 @@ public sealed class ClaimService(
         catch (Exception ex) { log.LogError(ex, "After-sign work failed for {Claim}", claimNo); }
     }
 
-    /// <summary>The customer's copy of the report: a draft before signing, the signed copy for 7 days after.</summary>
+    /// <summary>The customer's copy of the report: a draft before signing, the signed copy for 15 minutes after (it is also emailed).</summary>
     public async Task<Claim> CustomerReportClaimAsync(string token, CancellationToken ct)
     {
         var c = await store.FindByTokenAsync(token, ct) ?? throw new AppError(404, "link-invalid");
         EnsureCompanyActive(c);
         var signed = c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed;
-        if (signed ? Now > (c.SignedAt ?? Now).AddDays(7) : Now >= c.ExpiresAt) throw new AppError(410, "link-expired");
+        if (signed ? Now > ClosesAt(c) : Now >= c.ExpiresAt) throw new AppError(410, "link-used");
         if (!signed && c.Status != ClaimStatus.ReadyToSign) throw new AppError(409, "The report is not ready yet");
         return c;
     }

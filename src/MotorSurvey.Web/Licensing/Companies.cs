@@ -11,6 +11,10 @@ public sealed class Company
     public string NameAr { get; set; } = "";
     public string ContactEmail { get; set; } = "";
     public bool HasLogo { get; set; }
+    /// <summary>Footer printed at the bottom of every report page (up to 3 lines each).</summary>
+    public string FooterEn { get; set; } = "";
+    public string FooterAr { get; set; } = "";
+    public bool FooterShowClaim { get; set; } = true;
     public string LicenseKey { get; set; } = "";
     public DateOnly LicenseIssued { get; set; }
     public DateOnly LicenseExpires { get; set; }

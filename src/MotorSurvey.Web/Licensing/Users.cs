@@ -29,6 +29,7 @@ public sealed class StaffUser
     public string? TempPasswordHash { get; set; }
     public DateTimeOffset? TempPasswordExpires { get; set; }
     public DateTimeOffset? LastResetRequest { get; set; }
+    public bool HasPhoto { get; set; }
     public bool IsUbg => Role == Roles.Ubg;
 }
 
@@ -150,6 +151,9 @@ public sealed class AuthService(UserStore users, CompanyStore companies, IDataPr
 
     public static readonly TimeSpan ResetEvery = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan TempValid = TimeSpan.FromHours(24);
+
+    /// <summary>A new session token (e.g. after the user changes their username).</summary>
+    public string Issue(Session s) => _p.Protect(JsonSerializer.Serialize(s), Lifetime);
 
     public Session? Validate(string? token)
     {

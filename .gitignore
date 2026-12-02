@@ -20,3 +20,4 @@ src/MotorSurvey.Web/data/users.json
 *.pem
 *.lic
 .env
+src/MotorSurvey.Web/data/avatars/

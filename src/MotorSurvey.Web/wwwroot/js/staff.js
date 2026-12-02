@@ -18,13 +18,108 @@
     return j;
   }
   // ---------- sign-in ----------
+  let meNow = null;
+  const initials = n => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  const avatar = (me, cls = '') => me.photo ? `<img src="${esc(me.photo)}&k=${encodeURIComponent(key())}" alt="" class="av ${cls}">` : `<span class="av ${cls}" aria-hidden="true">${esc(initials(me.displayName))}</span>`;
   function showWho(me) {
+    meNow = me;
     document.body.classList.toggle('is-admin', !!me.admin);
     const co = me.company || {};
-    $('#who').innerHTML = `${co.logo ? `<img src="${esc(co.logo)}" alt="" class="co-logo">` : ''}<span><b>${esc(me.displayName)}</b><br><small>${esc(co.name || '')} · ${me.admin ? 'Company admin' : 'Staff'}</small></span>
-      <button type="button" id="chgPw">Change password</button><button type="button" id="signOut">Sign out</button>`;
-    $('#chgPw').onclick = () => acct.changePassword(false);
-    $('#signOut').onclick = acct.signOut;
+    $('#who').innerHTML = `${co.logo ? `<img src="${esc(co.logo)}" alt="" class="co-logo">` : ''}
+      <div class="menu-wrap"><button type="button" class="who-btn" id="whoBtn" aria-haspopup="menu" aria-expanded="false">
+        <span class="who-txt"><b>${esc(me.displayName)}</b><small>${esc(co.name || '')} · ${me.admin ? 'Company admin' : 'Staff'}</small></span>${avatar(me)}<span class="chev" aria-hidden="true">▾</span></button>
+        <div class="menu hide" id="whoMenu" role="menu">
+          <button type="button" role="menuitem" data-m="profile">My profile</button>
+          <button type="button" role="menuitem" data-m="pw">Change password</button>
+          ${me.admin ? '<button type="button" role="menuitem" data-m="brand">Report branding</button>' : ''}
+          <hr><button type="button" role="menuitem" data-m="out" class="danger-txt">Sign out</button>
+        </div></div>`;
+    const btn = $('#whoBtn'), menu = $('#whoMenu');
+    const close = () => { menu.classList.add('hide'); btn.setAttribute('aria-expanded', 'false'); };
+    btn.onclick = e => { e.stopPropagation(); const open = menu.classList.toggle('hide') === false; btn.setAttribute('aria-expanded', open); if (open) menu.querySelector('button').focus(); };
+    document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    menu.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { close(); ({ profile: openProfile, brand: openBranding, pw: () => acct.changePassword(false), out: acct.signOut })[b.dataset.m](); });
+  }
+
+  async function openBranding() {
+    let b; try { b = await api('/branding'); } catch (x) { return acct.popup("Can't open", x.message, 'error'); }
+    const host = document.createElement('div'); host.className = 'modal'; host.setAttribute('role', 'dialog'); host.setAttribute('aria-modal', 'true'); document.body.appendChild(host);
+    const pv = l => `/api/staff/branding/preview?lang=${l}&k=${encodeURIComponent(key())}`;
+    const draw = () => {
+      host.innerHTML = `<form class="card acct wide" novalidate><h3>Report branding · ${esc(b.name)}</h3>
+        <p class="note">Your logo shows at the top right of every report. The footer prints at the bottom of every page.</p>
+        <div class="row" style="gap:12px;align-items:center;margin:8px 0 14px;flex-wrap:wrap">
+          <div class="logo-box">${b.logo ? `<img src="${esc(b.logo)}?v=${Date.now()}" alt="Company logo">` : '<span class="note">No logo yet</span>'}</div>
+          <label class="btn sm">Upload logo<input type="file" id="bLogo" accept="image/png,image/jpeg,image/webp" hidden></label>${b.logo ? '<button type="button" class="sm" id="bRm">Remove</button>' : ''}</div>
+        <label class="f">Footer · English (up to 3 lines; empty = company name)<textarea name="en" rows="3" maxlength="400" placeholder="${esc(b.defaultEn)}">${esc(b.footerEn)}</textarea></label>
+        <label class="f">Footer · Arabic (English is used if empty)<textarea name="ar" rows="3" dir="rtl" maxlength="400" placeholder="${esc(b.defaultAr)}">${esc(b.footerAr)}</textarea></label>
+        <label class="check"><input type="checkbox" name="cn" ${b.showClaim !== false ? 'checked' : ''}><span>Show the claim number on the right of the footer</span></label>
+        <p class="err" role="alert"></p>
+        <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+          <div class="row" style="gap:8px"><a class="btn sm" href="${pv('en')}" target="_blank" rel="noopener">Preview (English)</a><a class="btn sm" href="${pv('ar')}" target="_blank" rel="noopener">Preview (Arabic)</a></div>
+          <div class="row" style="gap:8px"><button type="button" data-x>Close</button><button class="p">Save</button></div></div></form>`;
+      const f = host.querySelector('form'), err = f.querySelector('.err');
+      f.querySelector('[data-x]').onclick = () => host.remove();
+      f.querySelector('#bLogo').onchange = async e => {
+        const file = e.target.files[0]; if (!file) return;
+        if (file.size > 1024 * 1024) { err.textContent = 'The logo must be under 1 MB.'; return; }
+        const fd = new FormData(); fd.append('logo', file);
+        const r = await fetch('/api/staff/branding/logo', { method: 'POST', headers: { 'X-Staff-Key': key() }, body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { err.textContent = j.error || j.detail || 'Could not upload the logo.'; return; }
+        b = { ...b, ...j, footerEn: f.en.value, footerAr: f.ar.value, showClaim: f.cn.checked }; draw(); refreshMe();
+      };
+      f.querySelector('#bRm')?.addEventListener('click', async () => { try { b = { ...b, ...(await api('/branding/logo', { method: 'DELETE' })), footerEn: f.en.value, footerAr: f.ar.value, showClaim: f.cn.checked }; draw(); refreshMe(); } catch (x) { err.textContent = x.message; } });
+      f.onsubmit = async e => {
+        e.preventDefault(); err.textContent = '';
+        try { b = await api('/branding', { method: 'PUT', body: JSON.stringify({ footerEn: f.en.value, footerAr: f.ar.value, showClaim: f.cn.checked }) }); host.remove(); acct.popup('Branding saved', 'New reports will use your logo and footer. Use Preview to check how they look.'); }
+        catch (x) { err.textContent = x.message; }
+      };
+    };
+    draw();
+    host.addEventListener('keydown', e => { if (e.key === 'Escape') host.remove(); });
+  }
+  async function refreshMe() { try { showWho(await api('/me')); } catch { } }
+
+  function openProfile() {
+    const me = meNow, host = document.createElement('div');
+    host.className = 'modal'; host.setAttribute('role', 'dialog'); host.setAttribute('aria-modal', 'true'); document.body.appendChild(host);
+    const draw = () => {
+      host.innerHTML = `<form class="card acct" novalidate><h3>My profile</h3>
+        <div class="row" style="gap:14px;align-items:center;margin:6px 0 14px">${avatar(me, 'big')}
+          <div class="row" style="gap:8px;flex-wrap:wrap"><label class="btn sm">Upload photo<input type="file" id="pfPhoto" accept="image/png,image/jpeg,image/webp" hidden></label>${me.photo ? '<button type="button" class="sm" id="pfRm">Remove</button>' : ''}</div></div>
+        <label class="f">Full name<input type="text" name="full" maxlength="80" value="${esc(me.displayName)}" required></label>
+        <label class="f">Username<input type="text" name="user" maxlength="40" autocapitalize="none" spellcheck="false" value="${esc(me.username)}" required></label>
+        <label class="f">Email ID<input type="email" name="email" value="${esc(me.email || '')}" required></label>
+        <p class="note" style="margin-top:-4px">You can sign in with your username or your email ID.</p>
+        <p class="err" role="alert"></p>
+        <div class="row" style="justify-content:flex-end;gap:8px"><button type="button" data-x>Cancel</button><button class="p">Save</button></div></form>`;
+      const f = host.querySelector('form'), err = f.querySelector('.err');
+      f.querySelector('[data-x]').onclick = () => host.remove();
+      f.full.focus();
+      f.querySelector('#pfPhoto').onchange = async e => {
+        const file = e.target.files[0]; if (!file) return;
+        if (file.size > 2 * 1024 * 1024) { err.textContent = 'The photo must be under 2 MB.'; return; }
+        const fd = new FormData(); fd.append('photo', file);
+        const r = await fetch('/api/staff/me/photo', { method: 'POST', headers: { 'X-Staff-Key': key() }, body: fd });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { err.textContent = j.error || j.detail || 'Could not upload the photo.'; return; }
+        Object.assign(me, j); showWho(me); draw();
+      };
+      f.querySelector('#pfRm')?.addEventListener('click', async () => { try { Object.assign(me, await api('/me/photo', { method: 'DELETE' })); showWho(me); draw(); } catch (x) { err.textContent = x.message; } });
+      f.onsubmit = async e => {
+        e.preventDefault(); err.textContent = '';
+        const r = await fetch('/api/staff/me/profile', { method: 'PUT', headers: { 'X-Staff-Key': key(), 'Content-Type': 'application/json' }, body: JSON.stringify({ fullName: f.full.value, username: f.user.value, email: f.email.value }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) { err.textContent = j.error || j.detail || 'Could not save.'; return; }
+        if (j.token) acct.setToken(j.token);
+        Object.assign(me, j.me); showWho(me); host.remove();
+        acct.popup('Profile saved', j.token ? `Your profile is saved. From now on, sign in with ${me.username} or ${me.email}.` : 'Your profile is saved.');
+      };
+    };
+    draw();
+    host.addEventListener('keydown', e => { if (e.key === 'Escape') host.remove(); });
   }
   function expired(me) {
     document.querySelectorAll('main.wrap').forEach(m => m.classList.add('hide'));
@@ -104,12 +199,27 @@
 
   // ---------- records ----------
   let qTimer;
-  ['#q', '#from', '#to', '#st'].forEach(s => $(s).addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadClaims, 250); }));
+  let bucket = '', handlersLoaded = false;
+  ['#q', '#from', '#to', '#uw'].forEach(s => $(s).addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadClaims, 250); }));
+  document.querySelectorAll('#tiles [data-b]').forEach(t => t.onclick = () => {
+    bucket = t.dataset.b;
+    document.querySelectorAll('#tiles [data-b]').forEach(x => x.setAttribute('aria-selected', x === t));
+    loadClaims();
+  });
+  const filters = () => { const p = new URLSearchParams(); if ($('#q').value) p.set('q', $('#q').value); if ($('#from').value) p.set('from', $('#from').value); if ($('#to').value) p.set('to', $('#to').value); if ($('#uw').value) p.set('uw', $('#uw').value); return p; };
+  $('#exportX').onclick = () => { const p = filters(); if (bucket) p.set('status', bucket); p.set('k', key()); location.href = '/api/staff/claims/export?' + p; };
+  async function loadHandlers() {
+    if (handlersLoaded) return;
+    try { const hs = await api('/claims/handlers'); $('#uw').innerHTML = '<option value="">All handlers</option>' + hs.map(h => `<option>${esc(h)}</option>`).join(''); handlersLoaded = true; } catch { }
+  }
   async function loadClaims() {
-    const p = new URLSearchParams(); if ($('#q').value) p.set('q', $('#q').value); if ($('#from').value) p.set('from', $('#from').value); if ($('#to').value) p.set('to', $('#to').value); if ($('#st').value) p.set('status', $('#st').value);
-    let list; try { list = await api('/claims?' + p); } catch { return; }
-    $('#cnt').textContent = `${list.length} record${list.length === 1 ? '' : 's'} · ${list.filter(c => c.flagged && !c.reviewed && c.status === 'Filed').length} flagged for review`;
-    $('#recList').innerHTML = list.length ? list.map(c => `<button class="item ${current === c.claimNo ? 'sel' : ''}" data-no="${esc(c.claimNo)}"><span><b>${esc(c.claimNo)}</b> · ${esc(c.customerName)}<br><span class="note">${esc(c.policyNo)} · ${esc(c.plate)} · ${c.findings} finding(s)</span></span><span class="row" style="gap:6px">${recPill(c.aiRec)}${statusPill(c)}</span></button>`).join('') : '<p class="mut">No matching records.</p>';
+    loadHandlers();
+    let all; try { all = await api('/claims?' + filters()); } catch { return; }
+    const n = b => all.filter(c => c.bucket === b).length;
+    $('#nAll').textContent = all.length; $('#nPending').textContent = n('pending'); $('#nCompleted').textContent = n('completed'); $('#nOpen').textContent = n('open');
+    const list = bucket ? all.filter(c => c.bucket === bucket) : all;
+    $('#cnt').textContent = `${list.length} record${list.length === 1 ? '' : 's'}${$('#uw').value ? ' · ' + $('#uw').value : ''}`;
+    $('#recList').innerHTML = list.length ? list.map(c => `<button class="item ${current === c.claimNo ? 'sel' : ''}" data-no="${esc(c.claimNo)}"><span><b>${esc(c.claimNo)}</b> · ${esc(c.customerName)}<br><span class="note">${esc(c.policyNo)} · ${esc(c.plate)} · ${esc(c.handler || 'No UW handler')}</span></span><span class="row" style="gap:6px">${recPill(c.aiRec)}${statusPill(c)}</span></button>`).join('') : '<p class="mut">No matching records.</p>';
     $('#recList').querySelectorAll('.item').forEach(b => b.onclick = () => openDetail(b.dataset.no));
   }
 

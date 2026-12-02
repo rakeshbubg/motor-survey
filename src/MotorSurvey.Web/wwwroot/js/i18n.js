@@ -43,7 +43,10 @@ window.I18N = {
   reviewErr: "Choose what is wrong, or write a note.", reviewNoteErr: "Please write what is wrong.",
   declareReview: "I confirm the photos are of my vehicle and were taken today. I ask for a manual review of this report.", submitReview: "Sign and send for review",
   doneReview: "Your request for a manual review was sent to our Underwriting team. They will contact you.",
-  reportKeep: "A copy of your report (PDF) is being sent to your registered email. You can also download it from this page for 7 days.",
+  reportKeep: "Save your signed report (PDF) now.",
+  saveTitle: "Save your signed report now", closesIn: "This page closes in {t}. After that, the link stops working.",
+  emailedTo: "A copy is also being emailed to {email}.", noEmail: "We don't have an email ID for you, so please save the PDF now.",
+  closedTitle: "This page has closed", closedMail: "Your signed report was emailed to {email}. Check your inbox and spam folder.", closedNoMail: "Please contact {co} if you need a copy of your report.",
   analysing: "Checking your photos", analysingHint: "This usually takes under a minute. Please keep this page open.",
   review: "Check your survey report", vehicle: "Vehicle", findings: "Damage found", noDamage: "No visible damage found in the submitted photos.",
   manual: "Our Underwriting team will review your photos manually.", checks: "Evidence checks", photos: "Photos",
@@ -58,7 +61,7 @@ window.I18N = {
   errors: {
    "link-invalid": ["Link not valid", "This survey link is not valid. Please contact {co}."],
    "service-unavailable": ["Service temporarily unavailable", "The vehicle survey is not available right now. Please try again later or contact {co}."],
-   "link-used": ["Survey already submitted", "This link has already been used. Each link works only once."],
+   "link-used": ["Survey already submitted", "This survey was submitted and the link has closed. Your signed report was sent to your registered email."],
    "gps-required": ["Location required", "Your location is required for every photo. Please turn on Location and reload this page."],
    "link-expired": ["Link expired", "This link has expired. Please ask {co} to send you a new one."],
    network: ["Connection problem", "We could not reach the server. Check your connection and try again."]
@@ -109,7 +112,10 @@ window.I18N = {
   reviewErr: "اختر ما الخطأ أو اكتب ملاحظة.", reviewNoteErr: "يرجى كتابة ما الخطأ.",
   declareReview: "أؤكد أن الصور لمركبتي وقد التُقطت اليوم، وأطلب مراجعة يدوية لهذا التقرير.", submitReview: "التوقيع والإرسال للمراجعة",
   doneReview: "تم إرسال طلب المراجعة اليدوية إلى فريق الاكتتاب، وسيتواصل معك.",
-  reportKeep: "يتم إرسال نسخة من تقريرك (PDF) إلى بريدك الإلكتروني المسجّل، ويمكنك أيضاً تنزيله من هذه الصفحة لمدة 7 أيام.",
+  reportKeep: "احفظ تقريرك الموقّع (PDF) الآن.",
+  saveTitle: "احفظ تقريرك الموقّع الآن", closesIn: "ستُغلق هذه الصفحة خلال {t}، وبعدها يتوقف الرابط عن العمل.",
+  emailedTo: "تُرسل نسخة أيضاً إلى {email}.", noEmail: "لا يوجد بريد إلكتروني مسجّل لك، لذا يرجى حفظ ملف PDF الآن.",
+  closedTitle: "تم إغلاق هذه الصفحة", closedMail: "أُرسل تقريرك الموقّع إلى {email}. تحقّق من البريد الوارد ومجلد الرسائل غير المرغوب فيها.", closedNoMail: "يرجى التواصل مع {co} إذا احتجت إلى نسخة من تقريرك.",
   analysing: "جارٍ فحص صورك", analysingHint: "يستغرق ذلك عادةً أقل من دقيقة. يرجى إبقاء هذه الصفحة مفتوحة.",
   review: "راجع تقرير المعاينة", vehicle: "المركبة", findings: "الأضرار المرصودة", noDamage: "لم تُرصد أضرار ظاهرة في الصور المرسلة.",
   manual: "سيراجع فريق الاكتتاب صورك يدوياً.", checks: "التحقق من الأدلة", photos: "الصور",
@@ -124,7 +130,7 @@ window.I18N = {
   errors: {
    "link-invalid": ["الرابط غير صالح", "رابط المعاينة هذا غير صالح. يرجى التواصل مع {co}."],
    "service-unavailable": ["الخدمة غير متاحة مؤقتاً", "خدمة المعاينة غير متاحة حالياً. يرجى المحاولة لاحقاً أو التواصل مع قسم المطالبات."],
-   "link-used": ["تم إرسال المعاينة مسبقاً", "تم استخدام هذا الرابط من قبل. يعمل كل رابط مرة واحدة فقط."],
+   "link-used": ["تم إرسال المعاينة مسبقاً", "تم إرسال هذه المعاينة وأُغلق الرابط. أُرسل تقريرك الموقّع إلى بريدك الإلكتروني المسجّل."],
    "gps-required": ["الموقع مطلوب", "موقعك مطلوب لكل صورة. يرجى تفعيل خدمة الموقع وإعادة تحميل الصفحة."],
    "link-expired": ["انتهت صلاحية الرابط", "انتهت صلاحية هذا الرابط. يرجى طلب رابط جديد من قسم المطالبات."],
    network: ["مشكلة في الاتصال", "تعذّر الوصول إلى الخادم. تحقق من اتصالك وحاول مرة أخرى."]

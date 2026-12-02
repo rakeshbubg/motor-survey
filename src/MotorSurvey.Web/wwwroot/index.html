@@ -42,13 +42,22 @@
 </main>
 
 <main class="wrap hide" id="v-records">
-  <h1>UW survey records</h1>
+  <div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px">
+    <h1 style="margin:0">UW survey records</h1>
+    <button type="button" class="p" id="exportX">Export to Excel</button>
+  </div>
+  <div class="tiles" id="tiles" role="tablist" aria-label="Show claims">
+    <button type="button" role="tab" data-b="" aria-selected="true"><span>All</span><b id="nAll">–</b></button>
+    <button type="button" role="tab" data-b="pending" aria-selected="false" class="t-pend"><span>Pending UW review</span><b id="nPending">–</b></button>
+    <button type="button" role="tab" data-b="completed" aria-selected="false" class="t-done"><span>Completed</span><b id="nCompleted">–</b></button>
+    <button type="button" role="tab" data-b="open" aria-selected="false" class="t-open"><span>Survey not finished</span><b id="nOpen">–</b></button>
+  </div>
   <div class="card" style="margin-bottom:16px">
     <div class="kv" style="gap:0 14px">
       <label class="f">Search policy, claim, plate, VIN or name<input type="search" id="q"></label>
       <label class="f">From<input type="date" id="from"></label>
       <label class="f">To<input type="date" id="to"></label>
-      <label class="f">Show<select id="st"><option value="">All</option><option value="flag">Flagged for review</option><option value="filed">Filed in ERP</option><option value="open">Survey not finished</option><option value="erp">ERP upload failed</option></select></label>
+      <label class="f">UW handler<select id="uw"><option value="">All handlers</option></select></label>
     </div>
   </div>
   <div class="grid2">

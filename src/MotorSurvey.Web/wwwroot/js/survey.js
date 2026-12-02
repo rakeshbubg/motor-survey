@@ -502,16 +502,32 @@
     };
   }
 
+  let doneTimer = null;
   function renderDone() {
     setDock(''); if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    clearInterval(doneTimer);
+    const d = D.done, closes = d.closesAt ? new Date(d.closesAt).getTime() : Date.now() + 15 * 60000;
+    const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    if (Date.now() >= closes) {
+      app.innerHTML = `<div class="card" style="margin-top:8px"><h1>${esc(t('closedTitle'))}</h1>
+        <p>${esc(d.emailTo ? t('closedMail', { email: d.emailTo }) : t('closedNoMail'))}</p></div>`;
+      return;
+    }
     app.innerHTML = `${steps(4)}<div class="card" style="margin-top:8px"><h1>${esc(t('doneTitle', { name: D.customerName }))}</h1>
-      <p>${esc(t(D.done.filed ? 'doneText' : 'doneLate', { claim: D.claimNo }))}</p>
-      ${D.done.disputed ? `<p class="banner-r">${esc(t('doneReview'))}</p>` : ''}
-      ${langPick()}
-      <div class="row" style="margin:10px 0 14px"><a class="btn y" data-rep="dl" href="${reportUrl(true)}">${esc(t('downloadSigned'))}</a><a class="btn" data-rep="view" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a></div>
-      <p class="note">${esc(t('reportKeep'))}</p>
-      <p class="note" dir="ltr" style="overflow-wrap:anywhere">SHA-256 ${esc((D.done.reportHash || '').slice(0, 32))}…</p></div>`;
+      <p>${esc(t(d.filed ? 'doneText' : 'doneLate', { claim: D.claimNo }))}</p>
+      ${d.disputed ? `<p class="banner-r">${esc(t('doneReview'))}</p>` : ''}
+      <div class="save-box"><h2>${esc(t('saveTitle'))}</h2>
+        <p class="count" aria-live="polite" id="closeIn">${esc(t('closesIn', { t: mmss(closes - Date.now()) }))}</p>
+        ${langPick()}
+        <div class="row" style="margin:10px 0 6px;flex-wrap:wrap"><a class="btn y" data-rep="dl" href="${reportUrl(true)}">${esc(t('downloadSigned'))}</a><a class="btn" data-rep="view" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a></div>
+        <p class="note">${esc(d.emailTo ? t('emailedTo', { email: d.emailTo }) : t('noEmail'))}</p></div>
+      <p class="note" dir="ltr" style="overflow-wrap:anywhere">SHA-256 ${esc((d.reportHash || '').slice(0, 32))}…</p></div>`;
     bindLangPick();
+    doneTimer = setInterval(() => {
+      const left = closes - Date.now();
+      if (left <= 0) { clearInterval(doneTimer); return renderDone(); }
+      const el = $('#closeIn'); if (el) el.textContent = t('closesIn', { t: mmss(left) });
+    }, 1000);
   }
 
   function alertBox(msg) {

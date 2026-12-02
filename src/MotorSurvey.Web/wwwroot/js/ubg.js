@@ -88,6 +88,17 @@
         <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="sm" id="chgExp">Change expiry date</button><button class="sm" id="renew">New key (+1 year)</button></div>
         <p class="note">Users see a reminder at sign-in from 3 days before the expiry date. After it, sign-in and survey links stop until you renew.</p></section>
 
+      <section class="card" style="margin-top:16px" id="brandSec">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Report branding</h2>
+          <div class="row" style="gap:8px"><a class="btn sm" target="_blank" rel="noopener" id="pvEn">Preview PDF (English)</a><a class="btn sm" target="_blank" rel="noopener" id="pvAr">Preview (Arabic)</a></div></div>
+        <p class="note" style="margin:4px 0 12px">The company logo (upload it at the top of this page) shows at the top right of every report. The footer prints at the bottom of every page.</p>
+        <form id="brandF" class="stack" style="gap:10px">
+          <label class="f" style="margin:0">Footer · English (up to 3 lines; empty = company name)<textarea name="en" rows="3" maxlength="400" placeholder="${esc(c.defaultEn)}">${esc(c.footerEn)}</textarea></label>
+          <label class="f" style="margin:0">Footer · Arabic (used on Arabic reports; English is used if empty)<textarea name="ar" rows="3" dir="rtl" maxlength="400" placeholder="${esc(c.defaultAr)}">${esc(c.footerAr)}</textarea></label>
+          <label class="check" style="margin:0"><input type="checkbox" name="cn" ${c.footerShowClaim !== false ? 'checked' : ''}><span>Show the claim number on the right of the footer</span></label>
+          <div class="row" style="justify-content:flex-end;gap:8px"><span class="note" id="brandMsg"></span><button class="p sm">Save branding</button></div>
+        </form></section>
+
       <section class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between;align-items:center">
         <h2 style="margin:0">Users <small class="mut" id="uCount"></small></h2><button class="p sm" id="addUser">+ Add user</button></div>
         <div id="users" style="margin-top:10px"><p class="mut">Loading…</p></div></section>`;
@@ -112,6 +123,13 @@
     $('#renew').onclick = async () => {
       if (await acct.popup('Create a new key?', `A new 8-character key is created for ${c.name}, valid for one year from today. The old key stops working.`, 'warn', ['Cancel', 'Create new key']) !== 1) return;
       try { const r = await api(`/companies/${c.id}/license/renew`, { method: 'POST' }); await loadCompanies(); acct.popup('New license key', `${r.licenseKey} — valid until ${fmtD(r.licenseExpires)}.`); } catch (x) { oops(x); }
+    };
+    $('#pvEn').href = `/api/ubg/companies/${c.id}/branding/preview?lang=en&k=${encodeURIComponent(acct.token)}`;
+    $('#pvAr').href = `/api/ubg/companies/${c.id}/branding/preview?lang=ar&k=${encodeURIComponent(acct.token)}`;
+    $('#brandF').onsubmit = async e => {
+      e.preventDefault(); const f = e.target;
+      try { await api(`/companies/${c.id}/branding`, json('PUT', { footerEn: f.en.value, footerAr: f.ar.value, showClaim: f.cn.checked })); await loadCompanies(); acct.popup('Branding saved', 'New reports for this company will use the logo and footer.'); }
+      catch (x) { oops(x); }
     };
     $('#addUser').onclick = () => userForm(c);
     loadUsers(c);

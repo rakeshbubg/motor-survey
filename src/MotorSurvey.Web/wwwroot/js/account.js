@@ -20,36 +20,10 @@ window.UniAccount = ({ portal, storage, title, hint }) => {
     });
   }
 
-  /** Shows the sign-in box until sign-in succeeds; resolves with the server's answer (token, user, company, license). */
+  /** Not signed in: go to the sign-in page (it stores the token and comes back). */
   function login() {
-    return new Promise(res => {
-      const draw = (login = '') => {
-        const box = show(`<div class="acct-logo">${title}</div><h3>Sign in</h3><p class="mut">${esc(hint)}</p>
-          <form class="stack" style="gap:10px" novalidate>
-            <label class="f">Username or email ID<input type="text" name="login" autocomplete="username" value="${esc(login)}" required></label>
-            <label class="f">Password<input type="password" name="pw" autocomplete="current-password" required></label>
-            <button class="p w100" style="margin-top:4px">Sign in</button></form>`);
-        const f = box.querySelector('form');
-        (login ? f.pw : f.login).focus();
-        f.onsubmit = async e => {
-          e.preventDefault();
-          const l = f.login.value.trim(), p = f.pw.value;
-          if (!l || !p) { await popup('Enter your details', 'Enter your username or email ID and your password.', 'warn'); return draw(l); }
-          f.querySelector('button').disabled = true;
-          let r, j;
-          try { r = await fetch(`/api/auth/login?portal=${portal}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: l, password: p }) }); j = await r.json(); }
-          catch { await popup("Can't connect", 'Check your internet connection and try again.', 'error'); return draw(l); }
-          if (!r.ok) {
-            const head = { user: 'Username or email ID is wrong', password: 'Password is wrong', locked: 'Account locked', expired: 'License expired', company: 'Company not active', disabled: 'Account disabled', portal: "Can't sign in here" }[j.code] || "Can't sign in";
-            const text = j.code === 'user' ? 'No account was found with this username or email ID. Check it and try again.' : (j.error || 'Please try again.');
-            await popup(head, text, 'error');
-            return draw(j.code === 'user' ? '' : l);
-          }
-          setToken(j.token); hide(); res(j);
-        };
-      };
-      draw();
-    });
+    location.replace(portal === 'ubg' ? '/login?as=ubg' : '/login');
+    return new Promise(() => { });
   }
 
   /** Change password; forced = first sign-in (can't be skipped). */
@@ -76,7 +50,7 @@ window.UniAccount = ({ portal, storage, title, hint }) => {
     });
   }
 
-  function signOut() { setToken(''); location.hash = ''; location.reload(); }
+  function signOut() { setToken(''); location.replace(portal === 'ubg' ? '/login?as=ubg' : '/login'); }
   const fmtDate = d => new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 
   /** At sign-in: from 3 days before the license ends, remind the user (once per sign-in). */

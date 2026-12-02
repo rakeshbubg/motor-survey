@@ -1,6 +1,6 @@
 /* Uni claims — shared styles. Mobile first; tuned for Android, iPhone and tablets. */
 :root{color-scheme:light dark;
-  --bg:light-dark(#fff,#151514);--ink:light-dark(#111,#f1f1ec);--con:light-dark(#eeeeea,#262624);--con2:light-dark(#d8d8d4,#3a3a37);
+  --bg:light-dark(#fff,#151514);--ink:light-dark(#111,#f1f1ec);--con:light-dark(#eeeeea,#262624);--con2:light-dark(#d8d8d4,#3a3a37);--pri:var(--ink);--top:var(--bg);
   --mut:light-dark(#5e5e59,#a8a8a0);--yel:#ffe600;--red:light-dark(#c4291f,#ff6b5e);--ok:light-dark(#1d6b3a,#6fd39a);
   --r:14px;--safe-b:env(safe-area-inset-bottom,0px);--safe-t:env(safe-area-inset-top,0px)}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
@@ -10,7 +10,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grote
 h1,h2,h3{line-height:1.15;margin:0 0 .45em;text-wrap:balance}h1{font-size:clamp(24px,5vw,34px)}h2{font-size:clamp(20px,4vw,24px)}h3{font-size:17px}
 p{margin:0 0 .8em}a{color:inherit}
 .wrap{max-width:1100px;margin:0 auto;padding:16px max(4vw,16px) calc(120px + var(--safe-b))}
-.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--con2);padding:calc(10px + var(--safe-t)) max(4vw,16px) 10px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.top{position:sticky;top:0;z-index:5;background:var(--top);border-bottom:1px solid var(--con2);padding:calc(10px + var(--safe-t)) max(4vw,16px) 10px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .brand{font-weight:700;font-size:16px;line-height:1.2}.brand small{display:block;font-weight:400;font-size:12px;color:var(--mut);margin-top:4px}
 .pill-brand{display:inline-flex;align-items:center;gap:7px;background:var(--yel);color:#111;font-weight:700;font-size:17px;line-height:1;padding:7px 14px 7px 11px;border-radius:999px;white-space:nowrap}.pill-brand svg{flex:none}
 .card{background:var(--con);border-radius:var(--r);padding:18px}

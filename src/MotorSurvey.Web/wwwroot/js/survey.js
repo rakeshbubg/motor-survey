@@ -138,7 +138,7 @@
     const pos = { front: [100, 16], fr: [176, 56], right: [190, 200], rr: [176, 344], rear: [100, 384], rl: [24, 344], left: [10, 200], fl: [24, 56], top: [100, 220] };
     const dots = D.slots.filter(s => s.required).map((s, i) => [s, i]).filter(([s]) => pos[s.key]).map(([s, i]) => {
       const [x, y] = pos[s.key] || [0, 0], on = has(s.key);
-      return `<g class="pdot" data-slot="${s.key}" role="button" tabindex="0" aria-label="${esc((i + 1) + '. ' + slotName(s))}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="22" fill="transparent"/><circle cx="${x}" cy="${y}" r="14" fill="${on ? '#ffe600' : 'var(--bg)'}" stroke="currentColor" stroke-width="2"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="700" fill="${on ? '#111' : 'currentColor'}" pointer-events="none">${i + 1}</text></g>`;
+      return `<g class="pdot" data-slot="${s.key}" role="button" tabindex="0" aria-label="${esc((i + 1) + '. ' + slotName(s))}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="22" fill="transparent"/><circle cx="${x}" cy="${y}" r="14" fill="${on ? '#FFE14D' : 'var(--bg)'}" stroke="currentColor" stroke-width="2"/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="13" font-weight="700" fill="${on ? '#111' : 'currentColor'}" pointer-events="none">${i + 1}</text></g>`;
     }).join('');
     return `<svg viewBox="-8 0 216 400" role="img" aria-label="${esc(t('count', { n: D.slots.filter(s => s.required && has(s.key)).length, total: D.slots.filter(s => s.required).length }))}" dir="ltr" style="color:var(--ink)">
       <rect x="48" y="44" width="104" height="312" rx="44" fill="var(--con2)" stroke="currentColor" stroke-width="2"/>

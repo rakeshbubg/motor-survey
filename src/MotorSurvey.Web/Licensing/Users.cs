@@ -25,6 +25,10 @@ public sealed class StaffUser
     public DateTimeOffset? LockedUntil { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastLogin { get; set; }
+    // "Forgot password": a temporary password sent by email. The old password keeps working until the temporary one is used.
+    public string? TempPasswordHash { get; set; }
+    public DateTimeOffset? TempPasswordExpires { get; set; }
+    public DateTimeOffset? LastResetRequest { get; set; }
     public bool IsUbg => Role == Roles.Ubg;
 }
 
@@ -112,7 +116,16 @@ public sealed class AuthService(UserStore users, CompanyStore companies, IDataPr
         var now = DateTimeOffset.UtcNow;
         if (u.LockedUntil is { } lk && lk > now)
             return Fail($"Too many wrong passwords. Try again in {Math.Max(1, (int)Math.Ceiling((lk - now).TotalMinutes))} minutes.", "locked");
+        var usedTemp = false;
         if (!Passwords.Verify(password, u.PasswordHash))
+        {
+            if (u.TempPasswordHash is { } th && u.TempPasswordExpires > now && Passwords.Verify(password, th)) usedTemp = true;
+        }
+        if (usedTemp)
+        {
+            u.PasswordHash = u.TempPasswordHash!; u.TempPasswordHash = null; u.TempPasswordExpires = null; u.MustChangePassword = true;
+        }
+        else if (!Passwords.Verify(password, u.PasswordHash))
         {
             u.FailedLogins++;
             var left = MaxTries - u.FailedLogins;
@@ -120,8 +133,8 @@ public sealed class AuthService(UserStore users, CompanyStore companies, IDataPr
             users.Upsert(u);
             return Fail($"Password is wrong. {left} {(left == 1 ? "try" : "tries")} left.", "password");
         }
-        if (portal == "ubg" && !u.IsUbg) return Fail("This account can't sign in to the UBG admin portal.", "portal");
-        if (portal == "staff" && u.IsUbg) return Fail("UBG admins sign in at /admin.", "portal");
+        if (portal == "ubg" && !u.IsUbg) return Fail("This is a company user account. Choose \"Company user\" to sign in.", "portal");
+        if (portal == "staff" && u.IsUbg) return Fail("This is a UBG admin account. Choose \"UBG admin\" to sign in.", "portal");
         Company? co = null;
         if (!u.IsUbg)
         {
@@ -134,6 +147,9 @@ public sealed class AuthService(UserStore users, CompanyStore companies, IDataPr
         return new LoginResult(_p.Protect(JsonSerializer.Serialize(s), Lifetime), s, u, co, null, null);
         static LoginResult Fail(string e, string code) => new(null, null, null, null, e, code);
     }
+
+    public static readonly TimeSpan ResetEvery = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan TempValid = TimeSpan.FromHours(24);
 
     public Session? Validate(string? token)
     {

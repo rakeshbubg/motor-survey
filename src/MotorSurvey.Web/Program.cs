@@ -159,6 +159,35 @@ app.MapPost("/api/auth/password", (PasswordChange r, HttpRequest http, AuthServi
     u.PasswordHash = Passwords.Hash(n); u.MustChangePassword = false; users.Upsert(u);
     return Results.Ok(new { ok = true });
 }).RequireRateLimiting("survey");
+// forgot password / new user: email a temporary password (at most once per 15 minutes per account)
+app.MapPost("/api/auth/forgot", async (LoginRequest r, string? portal, HttpRequest http, UserStore users, CompanyStore companies, IAccountMailer mail, IOptions<SurveyOptions> o, CancellationToken ct) =>
+{
+    var u = users.FindByLogin(r.Login ?? "");
+    if (u is null) return Results.Json(new { error = "Username or email ID is wrong.", code = "user" }, statusCode: 400);
+    if ((portal == "ubg") != u.IsUbg) return Results.Json(new { error = u.IsUbg ? "This is a UBG admin account. Choose \"UBG admin\" first." : "This is a company user account. Choose \"Company user\" first.", code = "portal" }, statusCode: 400);
+    if (!u.Active) return Results.Json(new { error = "This account is disabled. Please ask your admin.", code = "disabled" }, statusCode: 400);
+    var co = u.IsUbg ? null : companies.Get(u.CompanyId);
+    if (!u.IsUbg && co is not { LicenseValid: true }) return Results.Json(new { error = "Your company's license is not active. Please contact UBG.", code = "expired" }, statusCode: 400);
+    if (string.IsNullOrWhiteSpace(u.Email)) return Results.Json(new { error = "No email ID is set for this account. Please ask your admin to reset your password.", code = "noemail" }, statusCode: 400);
+    var now = DateTimeOffset.UtcNow;
+    if (u.LastResetRequest is { } last && now - last < AuthService.ResetEvery)
+    {
+        var wait = Math.Max(1, (int)Math.Ceiling((AuthService.ResetEvery - (now - last)).TotalMinutes));
+        return Results.Json(new { error = $"A password was already sent to {MaskEmail(u.Email)}. Check your inbox and spam folder. You can ask again in {wait} minute{(wait == 1 ? "" : "s")}; if it doesn't arrive, ask your admin.", code = "wait" }, statusCode: 429);
+    }
+    var pw = Passwords.Generate();
+    u.TempPasswordHash = Passwords.Hash(pw); u.TempPasswordExpires = now + AuthService.TempValid; u.LastResetRequest = now; users.Upsert(u);
+    var url = (string.IsNullOrWhiteSpace(o.Value.PublicBaseUrl) ? BaseUrl(http) : o.Value.PublicBaseUrl).TrimEnd('/') + "/login" + (u.IsUbg ? "?as=ubg" : "");
+    var problem = await mail.SendAccountEmailAsync(u.Email, u.DisplayName, u.Username, co?.Name ?? "UBG", pw, url, true, ct);
+    if (problem is not null)
+    {
+        u.TempPasswordHash = null; u.TempPasswordExpires = null; u.LastResetRequest = null; users.Upsert(u);
+        return Results.Json(new { error = "The email could not be sent right now. Please ask your admin to reset your password.", code = "mail" }, statusCode: 502);
+    }
+    return Results.Ok(new { sentTo = MaskEmail(u.Email) });
+}).RequireRateLimiting("survey");
+static string MaskEmail(string e) { var at = e.IndexOf('@'); return at <= 1 ? e : e[0] + new string('•', Math.Min(6, at - 1)) + e[at..]; }
+app.MapGet("/login", (HttpContext ctx) => PageResult(ctx, "login.html"));
 // a company's logo (public: shown on the customer's survey page)
 app.MapGet("/api/brand/{id}/logo", (string id, CompanyStore companies) =>
 {
@@ -406,7 +435,7 @@ var ubg = app.MapGroup("/api/ubg").AddEndpointFilter(async (ctx, next) =>
         return Results.Json(new { error = "password-change" }, statusCode: 403);
     return await next(ctx);
 });
-string LoginUrl(HttpRequest r, SurveyOptions o) => (string.IsNullOrWhiteSpace(o.PublicBaseUrl) ? BaseUrl(r) : o.PublicBaseUrl).TrimEnd('/') + "/";
+string LoginUrl(HttpRequest r, SurveyOptions o) => (string.IsNullOrWhiteSpace(o.PublicBaseUrl) ? BaseUrl(r) : o.PublicBaseUrl).TrimEnd('/') + "/login";
 static bool ValidEmail(string? e) { try { return !string.IsNullOrWhiteSpace(e) && new System.Net.Mail.MailAddress(e.Trim()).Address == e.Trim() && e.Contains('.'); } catch { return false; } }
 object UserRow(StaffUser u) => new { u.Username, u.Email, fullName = u.DisplayName, u.Role, u.Active, u.CreatedAt, u.LastLogin,
     locked = u.LockedUntil > DateTimeOffset.UtcNow, mustChange = u.MustChangePassword };
@@ -483,7 +512,7 @@ StaffUser CompanyUser(UserStore us, string username) => us.Find(username) is { I
 ubg.MapPost("/users/{username}/reset", async (string username, HttpRequest http, CompanyStore cs, UserStore us, IAccountMailer mail, IOptions<SurveyOptions> o, CancellationToken ct) =>
 {
     var u = CompanyUser(us, username); var pw = Passwords.Generate();
-    u.PasswordHash = Passwords.Hash(pw); u.MustChangePassword = true; u.FailedLogins = 0; u.LockedUntil = null; us.Upsert(u);
+    u.PasswordHash = Passwords.Hash(pw); u.TempPasswordHash = null; u.TempPasswordExpires = null; u.MustChangePassword = true; u.FailedLogins = 0; u.LockedUntil = null; us.Upsert(u);
     var problem = await mail.SendAccountEmailAsync(u.Email, u.DisplayName, u.Username, cs.Get(u.CompanyId)?.Name ?? "", pw, LoginUrl(http, o.Value), true, ct);
     return Results.Ok(new { user = UserRow(u), emailed = problem is null, problem, password = problem is null ? null : pw });
 });

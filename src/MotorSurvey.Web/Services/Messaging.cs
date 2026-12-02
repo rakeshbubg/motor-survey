@@ -73,7 +73,7 @@ public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactor
 <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#111;line-height:1.6">
 <h2 style="margin:0 0 12px">Uni Claims — {(reset ? "your new password" : "your account")}</h2>
 <p>Dear {H(fullName)},</p>
-<p>{(reset ? "Your Uni Claims password was reset." : $"A Uni Claims account was created for you at <b>{H(companyName)}</b>.")}</p>
+<p>{(reset ? "Here is a new password for Uni Claims. Please use it within 24 hours. If you did not ask for it, tell your admin." : $"A Uni Claims account was created for you at <b>{H(companyName)}</b>.")}</p>
 <table style="border-collapse:collapse;margin:10px 0">
 <tr><td style="padding:4px 14px 4px 0;color:#555">Sign in at</td><td><a href="{H(loginUrl)}">{H(loginUrl)}</a></td></tr>
 <tr><td style="padding:4px 14px 4px 0;color:#555">Username</td><td><b>{H(username)}</b> (or your email ID)</td></tr>

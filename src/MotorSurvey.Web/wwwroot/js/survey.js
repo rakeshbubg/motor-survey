@@ -13,7 +13,11 @@
   const thumbs = {}, upState = {};   // slot -> objectURL / 'up' | 'ok' | 'fail'
   let pollTimer = null;
 
-  const L = () => window.I18N[lang];
+  // Strings carry {co} for the insurance company that sent the link (from the server, per claim).
+  const coName = () => { const c = D && D.company; return (c && (lang === 'ar' ? (c.nameAr || c.name) : c.name)) || (lang === 'ar' ? 'شركة التأمين' : 'your insurer'); };
+  const sub = v => typeof v === 'string' ? v.split('{co}').join(coName()) : Array.isArray(v) ? v.map(sub) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sub(x)])) : v;
+  let Lc = null, Lkey = '';
+  const L = () => { const k = lang + '|' + coName(); if (k !== Lkey) { Lkey = k; Lc = sub(window.I18N[lang]); } return Lc; };
   // values (claim no., plate, names) are wrapped in Unicode isolates so they read correctly inside Arabic text
   const t = (k, vars) => String(L()[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => '\u2068' + (vars?.[n] ?? '') + '\u2069');
   const slotName = s => L().slots[s.key] || s.label;
@@ -25,6 +29,8 @@
     document.querySelectorAll('[data-t=brand]').forEach(e => e.textContent = L().brand);
     document.querySelector('[data-t=brandSub]').textContent = L().brandSub;
     document.title = `${L().brand} · ${L().brandSub}`;
+    const lg = $('#coLogo'), c = D && D.company;
+    if (lg && c && c.logo && lg.dataset.src !== c.logo) { lg.dataset.src = c.logo; lg.onload = () => lg.classList.remove('hide'); lg.onerror = () => lg.classList.add('hide'); lg.src = c.logo; }
   }
   $('#lang').onclick = () => { lang = lang === 'ar' ? 'en' : 'ar'; try { localStorage.setItem('ms-lang', lang); } catch { } applyLang(); render(); };
 
@@ -336,7 +342,7 @@
     const out = [`${date}  ${time}`];
     if (place) out.push(place);
     out.push(p ? `GPS ${p.lat.toFixed(6)}, ${p.lng.toFixed(6)}${p.acc ? `  (±${p.acc} m)` : ''}` : 'GPS unavailable');
-    out.push(`${D.claimNo} · ${slotName(slot)} · Uni claims`);
+    out.push(`${D.claimNo} · ${slotName(slot)} · Uni Claims`);
     return out;
   }
   function drawStamp(x, w, h, lines) {
@@ -513,11 +519,11 @@
     m.innerHTML = `<div class="card"><p>${esc(msg)}</p><button class="p w100">OK</button></div>`;
     m.querySelector('button').onclick = () => m.remove(); document.body.appendChild(m);
   }
-  function fail(e) { D = { ...(D || {}), error: ['link-invalid', 'link-used', 'link-expired', 'gps-required'].includes(e.code) ? e.code : 'network' }; render(); }
+  function fail(e) { D = { ...(D || {}), error: ['link-invalid', 'link-used', 'link-expired', 'gps-required', 'service-unavailable'].includes(e.code) ? e.code : 'network' }; render(); }
 
   async function load() {
-    try { D = await api(''); if (D.language && !stored()) { lang = D.language; applyLang(); } }
-    catch (e) { D = { error: ['link-invalid', 'link-used', 'link-expired', 'gps-required'].includes(e.code) ? e.code : 'network' }; }
+    try { D = await api(''); if (D.language && !stored()) lang = D.language; applyLang(); }
+    catch (e) { D = { error: ['link-invalid', 'link-used', 'link-expired', 'gps-required', 'service-unavailable'].includes(e.code) ? e.code : 'network' }; }
     render();
   }
   applyLang(); load();

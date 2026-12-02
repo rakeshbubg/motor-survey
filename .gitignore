@@ -12,3 +12,11 @@ training/output/
 src/MotorSurvey.Web/data/keys/
 src/MotorSurvey.Web/data/erp_settings.json
 src/MotorSurvey.Web/wwwroot/lib/coco-ssd-lite/
+
+# runtime company/user data and secrets: never commit
+src/MotorSurvey.Web/data/companies/
+src/MotorSurvey.Web/data/companies.json
+src/MotorSurvey.Web/data/users.json
+*.pem
+*.lic
+.env

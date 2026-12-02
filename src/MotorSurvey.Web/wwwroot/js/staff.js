@@ -4,23 +4,48 @@
   const $ = s => document.querySelector(s);
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = t => t ? new Date(t).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
-  let key = ''; try { key = sessionStorage.getItem('ms-key') || ''; } catch { }
+  const acct = window.UniAccount({ portal: 'staff', storage: 'uc-staff', title: '<img src="/img/uniclaims-logo.png" alt="Uni Claims" style="height:46px">', hint: 'Sign in with your username or email ID.' });
+  const key = () => acct.token;
   let policies = [], claims = [], current = null;
 
   async function api(path, opt = {}) {
-    const r = await fetch('/api/staff' + path, { ...opt, headers: { 'X-Staff-Key': key, ...(opt.body && !opt.raw ? { 'Content-Type': 'application/json' } : {}), ...(opt.headers || {}) } });
-    if (r.status === 401) { askKey(); throw new Error('Staff key required'); }
+    const r = await fetch('/api/staff' + path, { ...opt, headers: { 'X-Staff-Key': key(), ...(opt.body && !opt.raw ? { 'Content-Type': 'application/json' } : {}), ...(opt.headers || {}) } });
+    if (r.status === 401) { acct.setToken(''); location.reload(); throw new Error('Staff key required'); }
+    if (r.status === 402) { expired(); throw new Error('Staff key required'); }
+    if (r.status === 403 && (await r.clone().json().catch(() => ({}))).error === 'password-change') { await acct.changePassword(true); location.reload(); throw new Error('Staff key required'); }
     const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     return j;
   }
-  function askKey() { $('#keyModal').classList.remove('hide'); $('#keyIn').focus(); }
-  $('#keyForm').onsubmit = e => { e.preventDefault(); key = $('#keyIn').value; try { sessionStorage.setItem('ms-key', key); } catch { } $('#keyModal').classList.add('hide'); boot(); };
+  // ---------- sign-in ----------
+  function showWho(me) {
+    document.body.classList.toggle('is-admin', !!me.admin);
+    const co = me.company || {};
+    $('#who').innerHTML = `${co.logo ? `<img src="${esc(co.logo)}" alt="" class="co-logo">` : ''}<span><b>${esc(me.displayName)}</b><br><small>${esc(co.name || '')} · ${me.admin ? 'Company admin' : 'Staff'}</small></span>
+      <button type="button" id="chgPw">Change password</button><button type="button" id="signOut">Sign out</button>`;
+    $('#chgPw').onclick = () => acct.changePassword(false);
+    $('#signOut').onclick = acct.signOut;
+  }
+  function expired(me) {
+    document.querySelectorAll('main.wrap').forEach(m => m.classList.add('hide'));
+    document.body.classList.add('locked');
+    let el = $('#v-lock');
+    if (!el) { el = document.createElement('main'); el.id = 'v-lock'; el.className = 'wrap lock'; document.querySelector('header').after(el); }
+    el.classList.remove('hide');
+    const lic = me && me.license;
+    el.innerHTML = `<div class="card"><h1 style="margin-top:0">License expired</h1>
+      <p>Your company's Uni Claims license ${lic ? `ended on <b>${esc(acct.fmtDate(lic.expires))}</b>` : 'has ended'}. Please contact UBG to renew it.</p>
+      <p class="mut">Your claims and photos are kept safe. Customer survey links are paused until the license is renewed.</p>
+      <button type="button" class="p" id="lockOut">Sign out</button></div>`;
+    $('#lockOut').onclick = acct.signOut;
+  }
 
   // ---------- routing ----------
   const erpTab = window.ErpTab(api, esc);
   function route() {
-    const v = ({ '#records': 'records', '#erp': 'erp' })[location.hash] || 'desk';
+    if (document.body.classList.contains('locked')) return;
+    let v = ({ '#records': 'records', '#erp': 'erp' })[location.hash] || 'desk';
+    if (v === 'erp' && !document.body.classList.contains('is-admin')) v = 'desk';
     ['desk', 'records', 'erp'].forEach(x => $('#v-' + x).classList.toggle('hide', x !== v));
     if (v === 'erp') erpTab.load().catch(e => $('#erpNow').textContent = 'Error: ' + e.message);
     document.querySelectorAll('nav a').forEach(a => a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
@@ -113,7 +138,7 @@
     let r; try { r = await api('/claims/' + encodeURIComponent(no)); } catch (e) { D.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
     const c = r.summary, v = r.vehicle;
     const btns = [
-      r.reportUrl ? `<a class="btn p" href="${esc(r.reportUrl)}" target="_blank" rel="noopener">Open report</a><a class="btn" href="${esc(r.reportUrl)}&download=true">Download</a><a class="btn" href="${esc(r.reportUrl)}&lang=ar" target="_blank" rel="noopener">Arabic copy</a>` : '',
+      r.reportUrl ? `<a class="btn p" href="${esc(r.reportUrl)}" target="_blank" rel="noopener">Open report</a><a class="btn" href="${esc(r.reportUrl)}&download=true">Download PDF</a><a class="btn" href="${esc(r.reportUrl)}&lang=ar&download=true">Arabic PDF</a>` : '',
       c.status === 'Filed' && c.flagged && !c.reviewed ? '<button class="y" id="rev">Mark reviewed</button>' : '',
       c.status === 'ErpFailed' ? '<button class="y" id="retry">Retry ERP upload</button>' : '',
       !['Filed', 'ErpFailed'].includes(c.status) ? '<button id="resend">New link</button>' : '',
@@ -122,7 +147,7 @@
     D.innerHTML = `<div class="stack"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${esc(c.claimNo)}</h2><span class="note">${esc(c.policyNo)} · ${esc(c.customerName)} · handler ${esc(c.handler)}</span></div>${statusPill(c)}</div>
       <div class="row">${btns}</div><pre id="payload" class="hide"></pre>
       ${c.erpError ? `<p class="err">ERP: ${esc(c.erpError)}</p>` : ''}${c.erpRef ? `<p class="note">ERP reference: ${esc(c.erpRef)} · filed ${fmt(c.filedAt)}</p>` : ''}
-      ${r.dispute ? `<div class="banner-r"><b>Customer requested a manual review</b> · ${fmt(r.dispute.at)}<br>${esc(r.dispute.reasons.join('; ') || '—')}${r.dispute.note ? `<br><span style="white-space:pre-wrap">“${esc(r.dispute.note)}”</span>` : ''}${r.uwNotice ? `<br><span class="note">UW: ${esc(r.uwNotice)}</span>` : ''}${r.customerNotice ? `<br><span class="note">Customer: ${esc(r.customerNotice)}</span>` : ''}</div>` : ''}
+      ${r.dispute ? `<div class="banner-r"><b>Customer requested a manual review</b> · ${fmt(r.dispute.at)}<br>${esc(r.dispute.reasons.join('; ') || '—')}${r.dispute.note ? `<br><span style="white-space:pre-wrap">“${esc(r.dispute.note)}”</span>` : ''}${r.uwNotice ? `<br><span class="note">UW: ${esc(r.uwNotice)}</span>` : ''}${r.customerNotice ? `<br><span class="note">Customer: ${esc(r.customerNotice)}</span>` : ''}</div>` : (r.customerNotice ? `<p class="note">Customer email: ${esc(r.customerNotice)}</p>` : '')}
       ${r.aiMessage ? `<p class="pill r" style="white-space:normal">${esc(r.aiMessage)}</p>` : ''}
       ${r.aiReview ? `<div class="card ai-${esc(r.aiReview.recommendation)}"><div class="row" style="justify-content:space-between"><h3 style="margin:0">AI review</h3>${recPill(r.aiReview.recommendation)}</div>
         <p style="margin:8px 0">${esc(r.aiReview.summary)}</p>${r.aiReview.reasons.length ? `<ul style="margin:0;padding-inline-start:18px">${r.aiReview.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
@@ -150,13 +175,23 @@
     $('#fPolicy').innerHTML = policies.map(p => `<option value="${esc(p.policyNo)}">${esc(p.policyNo)} · ${esc(p.customerName)}</option>`).join('');
     polInfo();
   }
+  let booting = false;
   async function boot() {
+    if (booting) return; booting = true;
     try {
+      let fresh = null;
+      if (!key()) fresh = await acct.login();
+      const me = await api('/me');
+      showWho(me);
+      if (me.mustChange) { await acct.changePassword(true); me.mustChange = false; }
+      if (me.license && me.license.daysLeft < 0) return expired(me);
+      await acct.licenseWarning(fresh ? fresh.license : me.license);
       const i = await api('/info');
       setInfo(i);
       await loadPolicies();
       fillPolicies(); loadDesk(); route();
     } catch (e) { if (e.message !== 'Staff key required') $('#info').textContent = 'Error: ' + e.message; }
+    finally { booting = false; }
   }
   boot();
 })();

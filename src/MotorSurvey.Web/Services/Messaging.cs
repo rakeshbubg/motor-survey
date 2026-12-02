@@ -15,13 +15,20 @@ public sealed class MessagingOptions
     public string UwEmail { get; set; } = "";
 }
 
+/// <summary>Emails a new user their sign-in details (or a reset password).</summary>
+public interface IAccountMailer
+{
+    /// <summary>Returns null when sent, else the reason it could not be sent.</summary>
+    Task<string?> SendAccountEmailAsync(string email, string fullName, string username, string companyName, string password, string loginUrl, bool reset, CancellationToken ct);
+}
+
 /// <summary>Tells Underwriting that a customer asked for a manual review.</summary>
 public interface IUwNotifier
 {
     /// <summary>Returns a short delivery note (never throws).</summary>
     Task<string> SendReviewRequestAsync(Claim c, string reportFullPath, string consoleUrl, CancellationToken ct);
-    /// <summary>Confirms to the customer that their manual-review request was received, with their copy of the report.</summary>
-    Task<string> SendCustomerReviewReceiptAsync(Claim c, string customerReportFullPath, CancellationToken ct);
+    /// <summary>Sends the customer their signed report (PDF) at the registered email; mentions the manual-review request if they made one.</summary>
+    Task<string> SendCustomerReportAsync(Claim c, string reportFullPath, CancellationToken ct);
 }
 
 /// <summary>Gmail: smtp.gmail.com, port 587, your Gmail address and a Google "App password" (needs 2-Step Verification).</summary>
@@ -32,7 +39,7 @@ public sealed class EmailOptions
     public bool UseSsl { get; set; } = true;
     public string User { get; set; } = "";
     public string Password { get; set; } = "";
-    public string FromName { get; set; } = "ILAF Takaful Claims";
+    public string FromName { get; set; } = "Uni Claims";
     public bool IsConfigured => !string.IsNullOrWhiteSpace(User) && !string.IsNullOrWhiteSpace(Password);
 }
 
@@ -50,50 +57,88 @@ public sealed class TwilioOptions
 }
 
 /// <summary>Sends the survey link by Email (Gmail SMTP), SMS or WhatsApp (Twilio), or "SMS + Email".</summary>
-public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactory http, ILogger<LinkSender> log) : ILinkSender, IUwNotifier
+public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactory http, ILogger<LinkSender> log) : ILinkSender, IUwNotifier, IAccountMailer
 {
     private readonly MessagingOptions _o = opt.Value;
 
-    public async Task<string> SendCustomerReviewReceiptAsync(Claim c, string customerReportFullPath, CancellationToken ct)
+    public async Task<string?> SendAccountEmailAsync(string email, string fullName, string username, string companyName, string password, string loginUrl, bool reset, CancellationToken ct)
     {
         var e = _o.Email;
-        if (!e.IsConfigured) return "Customer email not sent (email not configured)";
-        if (string.IsNullOrWhiteSpace(c.Email)) return "Customer email not sent (no address on the policy)";
+        if (!e.IsConfigured) return "Email is not set up on this server";
+        if (string.IsNullOrWhiteSpace(email)) return "The user has no email ID";
         try
         {
             static string H(string? x) => WebUtility.HtmlEncode(x ?? "");
-            var d = c.Dispute;
             var body = $"""
-<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#111;line-height:1.5">
-<h2 style="margin:0 0 12px">ILAF Takaful — manual review requested</h2>
-<p>Dear {H(c.CustomerName)},</p>
-<p>We received your signed survey for claim <b>{H(c.ClaimNo)}</b> and your request for a manual review.
-Our Underwriting team will check your photos and contact you.</p>
-<p style="background:#f3f3ef;padding:10px 12px;border-radius:8px"><b>What you told us:</b> {H(string.Join("; ", d?.Reasons ?? []))}{(string.IsNullOrWhiteSpace(d?.Note) ? "" : $"<br>“{H(d!.Note)}”")}</p>
-<p>Your copy of the report is attached. Open it in a browser; you can print it or save it as PDF.</p>
-<hr style="border:0;border-top:1px solid #ddd;margin:22px 0">
-<div dir="rtl" style="text-align:right">
-<p>عزيزي/عزيزتي {H(c.CustomerName)}،</p>
-<p>استلمنا المعاينة الموقّعة للمطالبة رقم <b>{H(c.ClaimNo)}</b> وطلبك للمراجعة اليدوية. سيراجع فريق الاكتتاب صورك ويتواصل معك. نسختك من التقرير مرفقة بهذه الرسالة.</p>
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#111;line-height:1.6">
+<h2 style="margin:0 0 12px">Uni Claims — {(reset ? "your new password" : "your account")}</h2>
+<p>Dear {H(fullName)},</p>
+<p>{(reset ? "Your Uni Claims password was reset." : $"A Uni Claims account was created for you at <b>{H(companyName)}</b>.")}</p>
+<table style="border-collapse:collapse;margin:10px 0">
+<tr><td style="padding:4px 14px 4px 0;color:#555">Sign in at</td><td><a href="{H(loginUrl)}">{H(loginUrl)}</a></td></tr>
+<tr><td style="padding:4px 14px 4px 0;color:#555">Username</td><td><b>{H(username)}</b> (or your email ID)</td></tr>
+<tr><td style="padding:4px 14px 4px 0;color:#555">Password</td><td style="font:700 16px monospace">{H(password)}</td></tr>
+</table>
+<p>You will be asked to choose your own password when you sign in.</p>
+<p style="color:#888;font-size:12px;margin-top:24px">— UBG · Uni Claims. If you did not expect this email, ignore it.</p>
 </div>
-<p style="color:#888;font-size:12px;margin-top:24px">— ILAF Takaful Claims · Uni claims</p>
+""";
+            using var mail = new MailMessage { From = new MailAddress(e.User, "Uni Claims"), Subject = reset ? "Your new Uni Claims password" : "Your Uni Claims account", Body = body, IsBodyHtml = true, BodyEncoding = Encoding.UTF8, SubjectEncoding = Encoding.UTF8 };
+            mail.To.Add(new MailAddress(email, fullName));
+            using var smtp = new SmtpClient(e.Host, e.Port) { EnableSsl = e.UseSsl, Credentials = new NetworkCredential(e.User, e.Password), Timeout = 60000 };
+            await smtp.SendMailAsync(mail, ct);
+            return null;
+        }
+        catch (Exception ex) { log.LogError(ex, "Account email failed for {User}", username); return "Email failed: " + Short(ex.GetBaseException().Message); }
+    }
+
+    private static Attachment ReportAttachment(string path, string baseName)
+    {
+        var pdf = path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+        return new Attachment(path, pdf ? "application/pdf" : "text/html") { Name = baseName + (pdf ? ".pdf" : ".html") };
+    }
+
+    public async Task<string> SendCustomerReportAsync(Claim c, string reportFullPath, CancellationToken ct)
+    {
+        var e = _o.Email;
+        if (!e.IsConfigured) return "Customer email not sent (email not configured)";
+        if (string.IsNullOrWhiteSpace(c.Email)) return "Customer email not sent (no email on the policy)";
+        try
+        {
+            static string H(string? x) => WebUtility.HtmlEncode(x ?? "");
+            var d = c.Dispute; var ar = c.Language == "ar";
+            var en = d is null
+                ? $"<p>Thank you. We received your signed vehicle survey for claim <b>{H(c.ClaimNo)}</b>. Your report is attached as a PDF. Our team will contact you if anything else is needed.</p>"
+                : $"<p>We received your signed survey for claim <b>{H(c.ClaimNo)}</b> and your request for a <b>manual review</b>. Our Underwriting team will check your photos and contact you.</p>" +
+                  $"<p style=\"background:#f3f3ef;padding:10px 12px;border-radius:8px\"><b>What you told us:</b> {H(string.Join("; ", d.Reasons))}{(string.IsNullOrWhiteSpace(d.Note) ? "" : $"<br>“{H(d.Note)}”")}</p><p>Your report is attached as a PDF.</p>";
+            var arText = d is null
+                ? $"<p>شكراً لك. استلمنا المعاينة الذاتية الموقّعة للمطالبة رقم <b>{H(c.ClaimNo)}</b>. تقريرك مرفق بصيغة PDF، وسيتواصل معك فريقنا إذا احتجنا إلى أي شيء آخر.</p>"
+                : $"<p>استلمنا المعاينة الموقّعة للمطالبة رقم <b>{H(c.ClaimNo)}</b> وطلبك <b>للمراجعة اليدوية</b>. سيراجع فريق الاكتتاب صورك ويتواصل معك. تقريرك مرفق بصيغة PDF.</p>";
+            var body = $"""
+<div style="font-family:Arial,Tahoma,Helvetica,sans-serif;max-width:560px;margin:auto;color:#111;line-height:1.6">
+<h2 style="margin:0 0 12px">{H(c.CompanyName)} — {(d is null ? "your survey report" : "manual review requested")}</h2>
+<p>Dear {H(c.CustomerName)},</p>{en}
+<hr style="border:0;border-top:1px solid #ddd;margin:22px 0">
+<div dir="rtl" style="text-align:right"><h3 style="margin:0 0 8px">{H(string.IsNullOrWhiteSpace(c.CompanyNameAr) ? c.CompanyName : c.CompanyNameAr)} — {(d is null ? "تقرير المعاينة" : "طلب مراجعة يدوية")}</h3><p>عزيزي/عزيزتي {H(c.CustomerName)}،</p>{arText}</div>
+<p style="color:#888;font-size:12px;margin-top:24px">— {H(c.CompanyName)} Claims · Uni Claims</p>
 </div>
 """;
             using var mail = new MailMessage
             {
-                From = new MailAddress(e.User, e.FromName),
-                Subject = $"Manual review requested — claim {c.ClaimNo} | طلب مراجعة يدوية — المطالبة {c.ClaimNo}",
+                From = new MailAddress(e.User, string.IsNullOrWhiteSpace(c.CompanyName) ? e.FromName : c.CompanyName + " Claims"),
+                Subject = d is null ? $"Your survey report — claim {c.ClaimNo} | تقرير المعاينة — المطالبة {c.ClaimNo}"
+                                    : $"Manual review requested — claim {c.ClaimNo} | طلب مراجعة يدوية — المطالبة {c.ClaimNo}",
                 Body = body, IsBodyHtml = true, BodyEncoding = Encoding.UTF8, SubjectEncoding = Encoding.UTF8,
             };
             mail.To.Add(new MailAddress(c.Email, c.CustomerName));
-            if (File.Exists(customerReportFullPath)) mail.Attachments.Add(new Attachment(customerReportFullPath, "text/html") { Name = $"survey-report-{c.ClaimNo}.html" });
+            if (File.Exists(reportFullPath)) mail.Attachments.Add(ReportAttachment(reportFullPath, $"survey-report-{c.ClaimNo}{(ar ? "-ar" : "")}"));
             using var smtp = new SmtpClient(e.Host, e.Port) { EnableSsl = e.UseSsl, Credentials = new NetworkCredential(e.User, e.Password), Timeout = 60000 };
             await smtp.SendMailAsync(mail, ct);
-            return $"Confirmation emailed to customer ({c.Email})";
+            return $"Report emailed to customer ({c.Email})";
         }
         catch (Exception ex)
         {
-            log.LogError(ex, "Customer review email failed for {Claim}", c.ClaimNo);
+            log.LogError(ex, "Customer report email failed for {Claim}", c.ClaimNo);
             return "Customer email failed: " + Short(ex.GetBaseException().Message);
         }
     }
@@ -119,17 +164,17 @@ Our Underwriting team will check your photos and contact you.</p>
 <tr><td style="padding:3px 12px 3px 0;color:#555;vertical-align:top">Customer note</td><td style="white-space:pre-wrap">{H(string.IsNullOrWhiteSpace(d?.Note) ? "—" : d!.Note)}</td></tr>
 </table>
 <p>AI findings: {c.Findings.Count}{(c.AiReview is { } r ? $" · AI suggestion: {H(r.Recommendation)}" : "")}</p>
-<p>The signed report (photos, findings, location) is attached. Open it in a browser. Full record: <a href="{H(consoleUrl)}">{H(consoleUrl)}</a></p>
+<p>The signed report (photos, findings, location) is attached. Full record: <a href="{H(consoleUrl)}">{H(consoleUrl)}</a></p>
 </div>
 """;
             using var mail = new MailMessage
             {
-                From = new MailAddress(e.User, e.FromName),
+                From = new MailAddress(e.User, string.IsNullOrWhiteSpace(c.CompanyName) ? e.FromName : c.CompanyName + " Claims"),
                 Subject = $"Manual review requested — claim {c.ClaimNo} ({c.CustomerName})",
                 Body = body, IsBodyHtml = true, BodyEncoding = Encoding.UTF8, SubjectEncoding = Encoding.UTF8,
             };
             foreach (var to in _o.UwEmail.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) mail.To.Add(to);
-            if (File.Exists(reportFullPath)) mail.Attachments.Add(new Attachment(reportFullPath, "text/html") { Name = $"survey-{c.ClaimNo}.html" });
+            if (File.Exists(reportFullPath)) mail.Attachments.Add(ReportAttachment(reportFullPath, $"survey-{c.ClaimNo}"));
             using var smtp = new SmtpClient(e.Host, e.Port) { EnableSsl = e.UseSsl, Credentials = new NetworkCredential(e.User, e.Password), Timeout = 60000 };
             await smtp.SendMailAsync(mail, ct);
             return $"Review request emailed to {_o.UwEmail}";
@@ -163,7 +208,7 @@ Our Underwriting team will check your photos and contact you.</p>
         {
             using var mail = new MailMessage
             {
-                From = new MailAddress(e.User, e.FromName),
+                From = new MailAddress(e.User, string.IsNullOrWhiteSpace(c.CompanyName) ? e.FromName : c.CompanyName + " Claims"),
                 Subject = $"Vehicle survey for claim {c.ClaimNo} | معاينة المركبة للمطالبة {c.ClaimNo}",
                 Body = EmailHtml(c, url), IsBodyHtml = true, BodyEncoding = Encoding.UTF8, SubjectEncoding = Encoding.UTF8,
             };
@@ -213,7 +258,7 @@ Our Underwriting team will check your photos and contact you.</p>
         var btn = $"<a href=\"{E(url)}\" style=\"display:inline-block;background:#111;color:#fff;text-decoration:none;padding:14px 22px;border-radius:8px;font-weight:bold\">";
         return $"""
 <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#111;line-height:1.5">
-<h2 style="margin:0 0 12px">ILAF Takaful — vehicle survey</h2>
+<h2 style="margin:0 0 12px">{E(c.CompanyName)} — vehicle survey</h2>
 <p>Dear {E(c.CustomerName)},</p>
 <p>Please complete the vehicle survey for claim <b>{E(c.ClaimNo)}</b> ({E(c.Vehicle.Make)} {E(c.Vehicle.Model)}, plate {E(c.Vehicle.PlateNo)}). Open the link on your phone and take the photos around your car. It takes about 5 minutes.</p>
 <p>{btn}Start the survey</a></p>

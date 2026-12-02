@@ -4,21 +4,24 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using MotorSurvey.Core;
+using MotorSurvey.Web.Erp;
+using MotorSurvey.Web.Licensing;
 
 namespace MotorSurvey.Web.Services;
 
 public sealed class ClaimService(
-    IClaimStore store, IFileStore files, IErpClient erp, IDamageDetector detector, ILinkSender sender, IUwNotifier uw,
-    AnalysisQueue queue, ReportRenderer reports, IOptions<SurveyOptions> opt, JsonSerializerOptions json,
+    IClaimStore store, IFileStore files, ErpRegistry erps, CompanyStore companies, IDamageDetector detector, ILinkSender sender, IUwNotifier uw,
+    AnalysisQueue queue, ReportRenderer reports, ReportBuilder builder, IOptions<SurveyOptions> opt, JsonSerializerOptions json,
     TimeProvider clock, ILogger<ClaimService> log)
 {
     private readonly SurveyOptions _o = opt.Value;
     private DateTimeOffset Now => clock.GetUtcNow();
 
     // ---------- claims desk ----------
-    public async Task<(Claim claim, string link, string message)> RegisterAsync(NewClaimRequest req, string baseUrl, CancellationToken ct)
+    public async Task<(Claim claim, string link, string message)> RegisterAsync(NewClaimRequest req, string baseUrl, Session me, CancellationToken ct)
     {
-        var p = await erp.GetPolicyAsync(req.PolicyNo, ct) ?? throw new AppError(404, "Policy not found in ERP");
+        var co = companies.Get(me.CompanyId) ?? throw new AppError(403, "No company");
+        var p = await erps.Get(co.Id).GetPolicyAsync(req.PolicyNo, ct) ?? throw new AppError(404, "Policy not found in ERP");
         var claimNo = string.IsNullOrWhiteSpace(req.ClaimNo) ? NewClaimNo() : req.ClaimNo.Trim();
         if (await store.GetAsync(claimNo, ct) != null) throw new AppError(409, $"Claim {claimNo} already exists");
         var c = new Claim
@@ -27,6 +30,7 @@ public sealed class ClaimService(
             Vehicle = new VehicleInfo { Make = p.Make, Model = p.Model, Year = p.Year, Colour = p.Colour, PlateNo = p.PlateNo, Vin = p.Vin },
             IncidentDate = req.IncidentDate, Handler = string.IsNullOrWhiteSpace(req.Handler) ? p.UwHandler : req.Handler!,
             Channel = req.Channel ?? "WhatsApp", CreatedAt = Now,
+            CompanyId = co.Id, CompanyName = co.Name, CompanyNameAr = co.NameAr,
         };
         NewToken(c);
         await store.SaveAsync(c, ct);
@@ -34,9 +38,9 @@ public sealed class ClaimService(
         return (c, link, msg);
     }
 
-    public async Task<(Claim claim, string link, string message)> ResendAsync(string claimNo, string baseUrl, CancellationToken ct)
+    public async Task<(Claim claim, string link, string message)> ResendAsync(string claimNo, string baseUrl, Session me, CancellationToken ct)
     {
-        var c = await Required(claimNo, ct);
+        var c = await RequiredFor(claimNo, me, ct);
         if (c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed) throw new AppError(409, "Survey already signed");
         NewToken(c);
         await store.SaveAsync(c, ct);
@@ -55,15 +59,15 @@ public sealed class ClaimService(
         var link = $"{(string.IsNullOrWhiteSpace(_o.PublicBaseUrl) ? baseUrl : _o.PublicBaseUrl).TrimEnd('/')}/s/{c.Token}";
         var until = c.ExpiresAt.ToOffset(TimeSpan.FromHours(3)).ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture);
         var msg = $"Dear {c.CustomerName}, please complete the vehicle survey for claim {c.ClaimNo} using this secure link (valid until {until}):\n{link}\n" +
-                  $"عزيزي العميل، يرجى إكمال معاينة المركبة للمطالبة رقم {c.ClaimNo} من خلال الرابط أعلاه.\n— ILAF Takaful";
+                  $"عزيزي العميل، يرجى إكمال معاينة المركبة للمطالبة رقم {c.ClaimNo} من خلال الرابط أعلاه.\n— {c.CompanyName}{(string.IsNullOrWhiteSpace(c.CompanyNameAr) ? "" : " | " + c.CompanyNameAr)}";
         c.LastDelivery = await sender.SendAsync(c, link, msg, ct);
         await store.SaveAsync(c, ct);
         return (link, msg);
     }
 
-    public async Task ReviewAsync(string claimNo, string? note, CancellationToken ct)
+    public async Task ReviewAsync(string claimNo, string? note, Session me, CancellationToken ct)
     {
-        var c = await Required(claimNo, ct);
+        var c = await RequiredFor(claimNo, me, ct);
         c.Reviewed = true; c.ReviewedAt = Now; c.ReviewNote = note;
         await store.SaveAsync(c, ct);
     }
@@ -72,6 +76,7 @@ public sealed class ClaimService(
     public async Task<Claim> OpenAsync(string token, CancellationToken ct)
     {
         var c = await store.FindByTokenAsync(token, ct) ?? throw new AppError(404, "link-invalid");
+        EnsureCompanyActive(c);
         if (c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed) throw new AppError(410, "link-used");
         if (Now >= c.ExpiresAt) throw new AppError(410, "link-expired");
         return c;
@@ -210,7 +215,7 @@ public sealed class ClaimService(
     {
         var checks = new List<EvidenceCheck>();
         IReadOnlyList<Claim> all;
-        try { all = await store.ListAsync(ct); }
+        try { all = (await store.ListAsync(ct)).Where(o => o.CompanyId == c.CompanyId).ToList(); }
         catch (Exception ex) { log.LogError(ex, "Claim list failed"); c.Comparison = new Comparison { Status = "error", Message = "Earlier claims could not be read." }; return checks; }
 
         // the same photo file used in another claim = reused evidence
@@ -220,6 +225,8 @@ public sealed class ClaimService(
             var same = o.Photos.Where(p => mine.ContainsKey(p.Sha256)).Select(p => mine[p.Sha256]).Distinct().ToList();
             if (same.Count > 0) checks.Add(new(false, $"Reused photo(s) — identical to claim {o.ClaimNo}: {string.Join(", ", same)}"));
         }
+
+        if (!_o.ComparePrevious) { c.Comparison = null; return checks; }   // comparison switched off: only the reused-photo check runs
 
         string plate = Norm(c.Vehicle.PlateNo), vin = Norm(c.Vehicle.Vin);
         var prev = all.Where(o => o.ClaimNo != c.ClaimNo && o.CreatedAt < c.CreatedAt && o.Photos.Count > 0
@@ -354,35 +361,50 @@ public sealed class ClaimService(
         c.SignaturePath = await files.SaveAsync(c.ClaimNo, "signature.png", new MemoryStream(sig), ct);
         c.SignedAt = Now;
         c.ReportHash = ComputeReportHash(c, Convert.ToHexStringLower(SHA256.HashData(sig)));
-        var html = reports.Render(c, embedImages: true);
+        var html = await builder.HtmlAsync(c, forCustomer: false, lang: "en", forPdf: false, ct);
         c.ReportPath = await files.SaveAsync(c.ClaimNo, "report.html", new MemoryStream(Encoding.UTF8.GetBytes(html)), ct);
         c.Status = ClaimStatus.ErpFailed; // becomes Filed once the ERP accepts it
+        if (c.Dispute != null) c.UwNotice = "Sending…";
+        c.CustomerNotice = "Sending…";
         await store.SaveAsync(c, ct);
         await PushToErpAsync(c, ct);
-        if (c.Dispute != null)
-        {
-            var console = $"{(string.IsNullOrWhiteSpace(_o.PublicBaseUrl) ? baseUrl : _o.PublicBaseUrl).TrimEnd('/')}/#records";
-            c.UwNotice = await uw.SendReviewRequestAsync(c, files.FullPath(c.ReportPath), console, ct);
-            var copy = await files.SaveAsync(c.ClaimNo, "report-customer.html", new MemoryStream(Encoding.UTF8.GetBytes(reports.Render(c, embedImages: true, forCustomer: true, lang: c.Language))), ct);
-            c.CustomerNotice = await uw.SendCustomerReviewReceiptAsync(c, files.FullPath(copy), ct);
-            await store.SaveAsync(c, ct);
-        }
+        var console = $"{(string.IsNullOrWhiteSpace(_o.PublicBaseUrl) ? baseUrl : _o.PublicBaseUrl).TrimEnd('/')}/#records";
+        _ = Task.Run(() => AfterSignAsync(c.ClaimNo, console));   // PDFs and emails: the customer doesn't wait for them
         return c;
     }
 
+    /// <summary>After signing: PDF of the signed report, UW email (manual review), customer email with their PDF.</summary>
+    private async Task AfterSignAsync(string claimNo, string consoleUrl)
+    {
+        var ct = CancellationToken.None;
+        try
+        {
+            var c = await Required(claimNo, ct);
+            var pdf = await builder.PdfFromHtmlAsync(await File.ReadAllTextAsync(files.FullPath(c.ReportPath!), ct), ct);
+            if (pdf != null) c.ReportPdfPath = await files.SaveAsync(c.ClaimNo, "report.pdf", new MemoryStream(pdf), ct);
+            if (c.Dispute != null) c.UwNotice = await uw.SendReviewRequestAsync(c, files.FullPath(c.ReportPdfPath ?? c.ReportPath!), consoleUrl, ct);
+            var (bytes, isPdf) = await builder.PdfOrHtmlAsync(c, forCustomer: true, lang: c.Language, ct);
+            var copy = await files.SaveAsync(c.ClaimNo, isPdf ? "report-customer.pdf" : "report-customer.html", new MemoryStream(bytes), ct);
+            c.CustomerNotice = await uw.SendCustomerReportAsync(c, files.FullPath(copy), ct);
+            await store.SaveAsync(c, ct);
+        }
+        catch (Exception ex) { log.LogError(ex, "After-sign work failed for {Claim}", claimNo); }
+    }
+
     /// <summary>The customer's copy of the report: a draft before signing, the signed copy for 7 days after.</summary>
-    public async Task<string> CustomerReportAsync(string token, string? lang, CancellationToken ct)
+    public async Task<Claim> CustomerReportClaimAsync(string token, CancellationToken ct)
     {
         var c = await store.FindByTokenAsync(token, ct) ?? throw new AppError(404, "link-invalid");
+        EnsureCompanyActive(c);
         var signed = c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed;
         if (signed ? Now > (c.SignedAt ?? Now).AddDays(7) : Now >= c.ExpiresAt) throw new AppError(410, "link-expired");
         if (!signed && c.Status != ClaimStatus.ReadyToSign) throw new AppError(409, "The report is not ready yet");
-        return reports.Render(c, embedImages: true, forCustomer: true, lang: lang is "ar" or "en" ? lang : c.Language);
+        return c;
     }
 
-    public async Task<Claim> RetryErpAsync(string claimNo, CancellationToken ct)
+    public async Task<Claim> RetryErpAsync(string claimNo, Session me, CancellationToken ct)
     {
-        var c = await Required(claimNo, ct);
+        var c = await RequiredFor(claimNo, me, ct);
         if (c.Status != ClaimStatus.ErpFailed) throw new AppError(409, "Nothing to retry");
         await PushToErpAsync(c, ct);
         return c;
@@ -394,7 +416,7 @@ public sealed class ClaimService(
             [new("report.html", "text/html", files.FullPath(c.ReportPath!)), new("signature.png", "image/png", files.FullPath(c.SignaturePath!)),
              .. c.Photos.Select(p => new PackageFile($"{p.Slot}{Path.GetExtension(p.Path)}", p.ContentType, files.FullPath(p.Path)))],
             JsonSerializer.Serialize(Payload(c), json), Summary(c));
-        var r = await erp.UploadSurveyAsync(pkg, ct);
+        var r = await erps.Get(c.CompanyId).UploadSurveyAsync(pkg, ct);
         if (r.Ok) { c.Status = ClaimStatus.Filed; c.ErpRef = r.Reference; c.ErpError = null; c.FiledAt = Now; }
         else { c.Status = ClaimStatus.ErpFailed; c.ErpError = r.Error; }
         await store.SaveAsync(c, ct);
@@ -437,6 +459,17 @@ public sealed class ClaimService(
     // ---------- helpers ----------
     public Task<Claim?> FindByTokenAsync(string token, CancellationToken ct) => store.FindByTokenAsync(token, ct);
     public async Task<Claim> Required(string claimNo, CancellationToken ct) => await store.GetAsync(claimNo, ct) ?? throw new AppError(404, "Claim not found");
+    /// <summary>A claim of the signed-in user's company; anything else is "not found".</summary>
+    public async Task<Claim> RequiredFor(string claimNo, Session me, CancellationToken ct)
+    {
+        var c = await Required(claimNo, ct);
+        return c.CompanyId == me.CompanyId ? c : throw new AppError(404, "Claim not found");
+    }
+    /// <summary>Survey links stop working when the company's license has ended or the company was removed.</summary>
+    private void EnsureCompanyActive(Claim c)
+    {
+        if (companies.Get(c.CompanyId) is not { LicenseValid: true }) throw new AppError(503, "service-unavailable");
+    }
     private static string NewClaimNo() => $"CLM-{DateTime.UtcNow:yy}-{RandomNumberGenerator.GetInt32(100000, 999999)}";
 
     private static string Short(string s) => s.Length > 140 ? s[..140] + "…" : s;

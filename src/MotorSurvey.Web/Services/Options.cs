@@ -13,6 +13,8 @@ public sealed class SurveyOptions
     public bool AllowGallery { get; set; } = false;
     /// <summary>Refuse consent and photos without a GPS location.</summary>
     public bool RequireGps { get; set; } = true;
+    /// <summary>Compare new photos with an earlier claim on the same vehicle (AI before/after). Off for now.</summary>
+    public bool ComparePrevious { get; set; } = false;
     public int MaxPhotoMb { get; set; } = 15;
     /// <summary>Key staff screens must send (header X-Staff-Key). Replace with Azure AD / Odoo login before go-live.</summary>
     public string StaffKey { get; set; } = "";

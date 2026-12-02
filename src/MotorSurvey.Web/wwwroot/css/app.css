@@ -136,3 +136,54 @@ textarea{width:100%;margin-top:4px;padding:10px 12px;border-radius:10px;border:1
 .seg label{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;border:1.5px solid var(--con2);background:var(--bg);cursor:pointer;font-weight:600;font-size:15px}
 .seg label:has(input:checked){border-color:var(--ink);background:var(--yel);color:#111}
 .seg input{position:absolute;opacity:0;width:1px;height:1px}
+
+/* ---- sign-in, license, admin ---- */
+.who{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--mut)}.who b{color:var(--ink)}
+.who button{min-height:36px;padding:6px 12px;font-size:14px}
+body:not(.is-admin) .admin-only{display:none!important}
+.lic-bar{background:var(--yel);color:#111;padding:8px 16px;text-align:center;font-weight:600;font-size:15px}
+.lic-bar a,.lic-bar button{color:#111;font-weight:700;text-decoration:underline;background:none;border:0;min-height:0;padding:0 4px;cursor:pointer;font-size:inherit}
+.lic-bar.red{background:var(--red);color:#fff}.lic-bar.red a,.lic-bar.red button{color:#fff}
+.lic-pop{width:min(520px,100%)!important}
+.idbox{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--con);border-radius:10px;padding:10px 12px;margin:8px 0;font:600 18px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.04em}
+.idbox button{font:600 14px system-ui,sans-serif;min-height:34px;padding:4px 12px;letter-spacing:0}
+.lock{min-height:calc(100vh - 160px);display:grid;place-items:center;padding:24px}
+.lock .card{max-width:620px;width:100%}
+.ulist .u{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--con2);flex-wrap:wrap}
+.ulist .u:last-child{border:0}.ulist .u .row{gap:6px}.ulist .u button{min-height:34px;padding:4px 10px;font-size:13px}
+.lic-state{display:inline-block;padding:3px 10px;border-radius:99px;font-weight:700;font-size:13px}
+.lic-state.ok{background:#1d6b3a;color:#fff}.lic-state.trial{background:var(--yel);color:#111}.lic-state.bad{background:var(--red);color:#fff}
+body.locked nav.tabs,body.locked .who{display:none!important}
+.req-ok{background:color-mix(in srgb,#1d6b3a 12%,transparent);border-inline-start:4px solid #1d6b3a;padding:10px 12px;border-radius:8px}
+input[type=tel]{width:100%;min-height:48px;padding:10px 12px;border-radius:12px;border:1px solid var(--con2);background:var(--bg);color:var(--ink);font:inherit;margin-top:4px}
+
+/* ---- logos, sign-in pop-ups ---- */
+.brand-logo{height:44px;width:auto;display:block}
+.brand small{margin-top:6px}
+.who{flex-wrap:wrap;justify-content:flex-end}.who small{color:var(--mut);font-size:12px}
+.co-logo{height:34px;width:auto;max-width:110px;object-fit:contain;border-radius:6px}
+.acct{width:min(440px,100%)!important}
+.acct h3{margin:0 0 6px}
+.acct-logo{margin:0 0 14px}.acct-logo img{display:block}
+.acct-head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.acct-ico{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#fff;background:#1a4fa0}
+.acct-head.warn .acct-ico{background:#c98a00}.acct-head.error .acct-ico{background:var(--red)}
+.modal input[type=text],.modal input[type=password],.modal input[type=email],.modal input[type=date]{width:100%;min-height:48px;padding:10px 12px;border-radius:12px;border:1px solid var(--con2);background:var(--bg);color:var(--ink);font:inherit;margin-top:4px}
+@media (max-width:640px){.brand-logo{height:36px}.who button{min-height:34px;padding:4px 10px;font-size:13px}}
+.brand-row{display:flex;align-items:center;gap:12px}
+.brand-row .co-logo{height:38px}
+/* ---- UBG admin portal ---- */
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.04em}
+.big-key{font-size:22px}
+button.danger{border-color:var(--red);color:var(--red)}
+.co-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.co-card{display:block;text-align:start;border:1.5px solid transparent;font-weight:400;min-height:0;width:100%}
+.co-card:hover{border-color:var(--ink)}
+.co-top{display:flex;align-items:center;gap:12px}
+.co-init{flex:none;width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:var(--yel);color:#111;font-weight:800}
+.co-init.big,.co-logo.big{width:auto;height:60px;min-width:60px;font-size:20px}
+.co-meta{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:14px;font-size:13px;color:var(--mut)}
+.co-meta b{display:block;color:var(--ink);font-size:15px}
+td.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.modal select{width:100%;min-height:48px;padding:10px 12px;border-radius:12px;border:1px solid var(--con2);background:var(--bg);color:var(--ink);font:inherit;margin-top:4px}
+.kv .pill{width:fit-content;display:inline-flex}

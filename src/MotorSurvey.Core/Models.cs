@@ -46,12 +46,18 @@ public sealed class Claim
     public bool Reviewed { get; set; }
     public DateTimeOffset? ReviewedAt { get; set; }
     public string? ReviewNote { get; set; }
+    /// <summary>Company (UBG client) that owns this claim, and its names at the time the claim was made (used on the survey, messages and report).</summary>
+    public string CompanyId { get; set; } = "";
+    public string CompanyName { get; set; } = "";
+    public string CompanyNameAr { get; set; } = "";
     /// <summary>Set when the customer asks for a manual review before signing.</summary>
     public CustomerDispute? Dispute { get; set; }
     /// <summary>Delivery note of the manual-review email to UW.</summary>
     public string? UwNotice { get; set; }
     /// <summary>Delivery note of the confirmation email to the customer.</summary>
     public string? CustomerNotice { get; set; }
+    /// <summary>PDF of the signed report (made after signing; null if PDF isn't available).</summary>
+    public string? ReportPdfPath { get; set; }
     /// <summary>Comparison with photos from an earlier claim on the same vehicle (internal).</summary>
     public Comparison? Comparison { get; set; }
 

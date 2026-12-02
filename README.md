@@ -149,13 +149,25 @@ Until a model is installed, every survey is routed to manual UW review (and says
 | `Survey:LinkValidHours` | link expiry, default 48 (BR-01) |
 | `Survey:ReviewConfidence` | findings below this go to UW review, default 0.70 (BR-12) |
 | `Survey:AllowFileFallback` | allow the photo picker when the live camera is unavailable. **false in production** (BR-02) |
-| `Survey:StaffKey` | key for the staff console. Empty = no key (Development only) |
+| `Survey:StaffKey` | first password of the UBG admin (`ubgadmin`) if `Ubg:AdminPassword` is empty; changed at first sign-in |
+| `Ubg:AdminPassword` / `Ubg:AdminEmail` | optional first password and email for the UBG admin account |
 | `Erp:Provider` | `Excel` or `Odoo` |
 
 ## Deploy the pilot (one server)
 
 `deploy/docker-compose.yml` runs the app behind Caddy with automatic HTTPS. Set `SURVEY_DOMAIN`, `STAFF_KEY` (and Odoo values) in a `.env` file next to it, then:
 `docker compose -f deploy/docker-compose.yml up -d --build`
+
+## Companies, users and licenses (UBG admin)
+
+One server serves several client companies; each company only sees its own claims, users and ERP connection.
+
+- **UBG admin portal:** `https://<your-domain>/admin`. Sign in as `ubgadmin` (first password = `STAFF_KEY`, or `UBG_ADMIN_PASSWORD`); you must choose a new password at first sign-in.
+- **Companies:** add, edit, upload logo, delete. Each new company gets an 8-character license key (letters and numbers) valid for one year.
+- **License:** change the expiry date or create a new key (+1 year). From 3 days before expiry, users see a reminder at sign-in. After expiry, sign-in and the customer survey links stop until renewed; claims and photos are kept.
+- **Users:** up to 100 per company, each with full name, username and email ID; role Staff or Company admin (Company admin also manages the ERP connection). A password is generated and emailed; if email is not set up it is shown once to the UBG admin. Users choose their own password at first sign-in. Reset password, disable/enable and delete are on each row.
+- **Staff sign-in:** `https://<your-domain>/` with username **or** email ID. A wrong username/email shows "Username or email ID is wrong"; 5 wrong passwords lock the account for 15 minutes.
+- **Data:** `data/companies.json`, `data/users.json`, and per company `data/companies/<id>/` (logo, ERP settings, Excel file). Claims from before this version are moved to the company `ilaf` automatically.
 
 ## Project layout
 
@@ -172,7 +184,7 @@ deploy/                   Dockerfile + docker-compose with HTTPS
 
 ## Before go-live (pilot is ready; these are the production steps)
 
-- Replace the staff key with real sign-in (Azure AD / Entra ID or Odoo login).
+- Optional: single sign-on (Azure AD / Entra ID) for company users.
 - Replace `JsonClaimStore` with a PostgreSQL / SQL Server implementation of `IClaimStore` when you run more than one server.
 - Replace `LogLinkSender` with your SMS gateway / WhatsApp Business API.
 - Set `AllowFileFallback` to false, set a retention period for photos with compliance, and back up `data/`.

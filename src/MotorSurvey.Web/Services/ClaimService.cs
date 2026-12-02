@@ -8,7 +8,7 @@ using MotorSurvey.Core;
 namespace MotorSurvey.Web.Services;
 
 public sealed class ClaimService(
-    IClaimStore store, IFileStore files, IErpClient erp, IDamageDetector detector, ILinkSender sender, IUwNotifier uw,
+    IClaimStore store, IFileStore files, IErpClient erp, IDamageDetector detector, ILinkSender sender,
     AnalysisQueue queue, ReportRenderer reports, IOptions<SurveyOptions> opt, JsonSerializerOptions json,
     TimeProvider clock, ILogger<ClaimService> log)
 {
@@ -118,7 +118,6 @@ public sealed class ClaimService(
             CapturedAtClient = up.CapturedAt, LiveCamera = up.Live,
             Location = up.Lat is { } la && up.Lng is { } ln ? new GeoPoint(la, ln, up.Acc) : null,
             Quality = string.IsNullOrWhiteSpace(up.QualityIssues) ? "ok" : up.QualityIssues!, QualityOverride = up.QualityOverride,
-            Place = string.IsNullOrWhiteSpace(up.Place) ? null : up.Place.Trim()[..Math.Min(up.Place.Trim().Length, 200)],
         };
         c.Photos.RemoveAll(x => x.Slot == slot.Key);   // retake replaces the previous photo for that position
         c.Photos.Add(photo);
@@ -177,7 +176,7 @@ public sealed class ClaimService(
                 {
                     Type = d.Type, Part = d.Part, Confidence = Math.Round(d.Confidence, 3), PhotoId = p.Id, PhotoLabel = p.Label,
                     Severity = d.Severity is "Low" or "Medium" or "High" ? d.Severity : SeverityRules.For(d.Type, d.W * d.H),
-                    Box = d.W > 0 ? [d.X, d.Y, d.W, d.H] : null, Note = d.Note, PartAr = d.PartAr, NoteAr = d.NoteAr,
+                    Box = d.W > 0 ? [d.X, d.Y, d.W, d.H] : null, Note = d.Note,
                     NeedsReview = d.Confidence < _o.ReviewConfidence,
                 }));
             }
@@ -191,105 +190,12 @@ public sealed class ClaimService(
         }
         c.DetectorName = detector.Name;
         c.Findings = findings;
-        var history = await CompareWithPreviousAsync(c, ct);
         c.Checks = BuildChecks(c);
-        c.Checks.AddRange(history);
         c.Checks.AddRange(photoIssues.Select(x => new EvidenceCheck(false, "AI: " + x)));
         c.Flagged = c.AiStatus != "ok" || findings.Any(f => f.NeedsReview) || c.Checks.Any(x => x.Ok == false)
                     || (c.AiReview != null && c.AiReview.Recommendation != "Approve");
         c.Status = ClaimStatus.ReadyToSign;
         await store.SaveAsync(c, ct);
-    }
-
-    // ---------- comparison with earlier claims on the same vehicle ----------
-    private static readonly string[] CompareSlots = ["front", "fr", "right", "rr", "rear", "rl", "left", "fl", "top"];
-    private static string Norm(string? s) => new((s ?? "").ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
-
-    /// <summary>Fills c.Comparison and returns the evidence checks it produces. Never throws.</summary>
-    private async Task<List<EvidenceCheck>> CompareWithPreviousAsync(Claim c, CancellationToken ct)
-    {
-        var checks = new List<EvidenceCheck>();
-        IReadOnlyList<Claim> all;
-        try { all = await store.ListAsync(ct); }
-        catch (Exception ex) { log.LogError(ex, "Claim list failed"); c.Comparison = new Comparison { Status = "error", Message = "Earlier claims could not be read." }; return checks; }
-
-        // the same photo file used in another claim = reused evidence
-        var mine = c.Photos.ToDictionary(p => p.Sha256, p => p.Label);
-        foreach (var o in all.Where(o => o.ClaimNo != c.ClaimNo))
-        {
-            var same = o.Photos.Where(p => mine.ContainsKey(p.Sha256)).Select(p => mine[p.Sha256]).Distinct().ToList();
-            if (same.Count > 0) checks.Add(new(false, $"Reused photo(s) — identical to claim {o.ClaimNo}: {string.Join(", ", same)}"));
-        }
-
-        string plate = Norm(c.Vehicle.PlateNo), vin = Norm(c.Vehicle.Vin);
-        var prev = all.Where(o => o.ClaimNo != c.ClaimNo && o.CreatedAt < c.CreatedAt && o.Photos.Count > 0
-                                  && o.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed
-                                  && (o.PolicyNo == c.PolicyNo || (plate.Length > 0 && Norm(o.Vehicle.PlateNo) == plate) || (vin.Length > 0 && Norm(o.Vehicle.Vin) == vin)))
-                      .OrderByDescending(o => o.CreatedAt).FirstOrDefault();
-        if (prev is null)
-        {
-            c.Comparison = new Comparison { Status = "none", Message = "No previous images were found for this vehicle to compare." };
-            checks.Add(new(null, c.Comparison.Message));
-            return checks;
-        }
-
-        var cmp = new Comparison { PreviousClaimNo = prev.ClaimNo, PreviousDate = prev.SignedAt ?? prev.CreatedAt };
-        var pairs = new List<ComparePair>();
-        foreach (var key in CompareSlots)
-        {
-            var now = c.Photos.FirstOrDefault(p => p.Slot == key); var before = prev.Photos.FirstOrDefault(p => p.Slot == key);
-            if (now is null || before is null || !File.Exists(files.FullPath(before.Path))) continue;
-            cmp.Items.Add(new ComparisonItem { Slot = key, Label = now.Label, PreviousPhotoId = before.Id, PreviousPath = before.Path, CurrentPhotoId = now.Id });
-            pairs.Add(new ComparePair(files.FullPath(before.Path), files.FullPath(now.Path), Slots.Find(key)!, cmp.PreviousDate.Value));
-        }
-        var when = cmp.PreviousDate.Value.ToOffset(TimeSpan.FromHours(3)).ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
-        if (pairs.Count == 0)
-        {
-            cmp.Status = "none"; cmp.Message = $"Claim {prev.ClaimNo} ({when}) has no photos from the same positions to compare.";
-            checks.Add(new(null, cmp.Message));
-        }
-        else if (detector is IImageComparer comparer && detector.IsReady)
-        {
-            try
-            {
-                var r = await comparer.CompareAsync(pairs, ct);
-                for (int i = 0; i < cmp.Items.Count; i++)
-                    if ((r.Pairs.FirstOrDefault(x => x.N == i + 1) ?? (i < r.Pairs.Count ? r.Pairs[i] : null)) is { } v) { cmp.Items[i].Verdict = v.Verdict; cmp.Items[i].Note = v.Note; }
-                cmp.Status = "ok"; cmp.Summary = r.Summary;
-                cmp.Message = $"Compared {pairs.Count} position(s) with claim {prev.ClaimNo} ({when}).";
-            }
-            catch (Exception ex)
-            {
-                log.LogError(ex, "Comparison failed on {Claim}", c.ClaimNo);
-                cmp.Status = "error"; cmp.Message = $"Previous photos from claim {prev.ClaimNo} ({when}) are shown side by side; the AI comparison could not run ({Short(ex.Message)}).";
-            }
-        }
-        else { cmp.Status = "no-ai"; cmp.Message = $"Previous photos from claim {prev.ClaimNo} ({when}) are shown side by side; AI comparison is off."; }
-        c.Comparison = cmp;
-
-        if (cmp.Status == "ok")
-        {
-            string Labels(string verdict) => string.Join(", ", cmp.Items.Where(x => x.Verdict == verdict).Select(x => x.Label));
-            if (cmp.Items.Any(x => x.Verdict == "Different vehicle")) checks.Add(new(false, $"Looks like a different vehicle from claim {prev.ClaimNo}: {Labels("Different vehicle")}"));
-            if (cmp.Items.Any(x => x.Verdict == "Pre-existing")) checks.Add(new(false, $"Damage already visible in claim {prev.ClaimNo} ({when}): {Labels("Pre-existing")}"));
-            if (cmp.Items.Any(x => x.Verdict == "New damage")) checks.Add(new(null, $"New damage since claim {prev.ClaimNo}: {Labels("New damage")}"));
-            if (cmp.Items.All(x => x.Verdict is "No change" or "Repaired")) checks.Add(new(true, $"No new or old damage differences against claim {prev.ClaimNo}"));
-        }
-        else if (pairs.Count > 0) checks.Add(new(null, cmp.Message));
-
-        // odometer can only go up
-        static long? Km(string? s) { var d = new string((s ?? "").Where(char.IsDigit).ToArray()); return d.Length is > 0 and < 10 ? long.Parse(d, CultureInfo.InvariantCulture) : null; }
-        if (Km(c.Vehicle.Odometer) is { } kmNow && Km(prev.Vehicle.Odometer) is { } kmBefore && kmNow < kmBefore)
-            checks.Add(new(false, $"Odometer {c.Vehicle.Odometer} is lower than at claim {prev.ClaimNo} ({prev.Vehicle.Odometer})"));
-        return checks;
-    }
-
-    private static double Meters(GeoPoint a, GeoPoint b)
-    {
-        const double R = 6371000; double rad = Math.PI / 180;
-        var dLat = (b.Lat - a.Lat) * rad; var dLng = (b.Lng - a.Lng) * rad;
-        var h = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) + Math.Cos(a.Lat * rad) * Math.Cos(b.Lat * rad) * Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
-        return 2 * R * Math.Asin(Math.Min(1, Math.Sqrt(h)));
     }
 
     private static List<EvidenceCheck> BuildChecks(Claim c)
@@ -309,15 +215,6 @@ public sealed class ClaimService(
         }
         var gps = c.Photos.Count(p => p.Location != null);
         list.Add(new(gps == c.Photos.Count, gps == c.Photos.Count ? "GPS location on every photo" : $"{c.Photos.Count - gps} photo(s) without GPS location"));
-        var pts = c.Photos.Where(p => p.Location != null).Select(p => p.Location!).ToList();
-        if (pts.Count > 1)
-        {
-            var mid = new GeoPoint(pts.Select(p => p.Lat).Order().ElementAt(pts.Count / 2), pts.Select(p => p.Lng).Order().ElementAt(pts.Count / 2), null);
-            var far = pts.Max(p => Meters(mid, p));
-            list.Add(far <= 300
-                ? new(true, $"All photos taken at the same place (within {Math.Max(5, Math.Round(far / 5) * 5):0} m)")
-                : new(false, $"Photos taken at different places — up to {Math.Round(far):0} m apart"));
-        }
         var times = c.Photos.Select(p => p.ReceivedAt).ToList();
         var span = times.Count > 0 ? (times.Max() - times.Min()).TotalMinutes : 0;
         list.Add(new(span <= 60, $"All photos taken within {Math.Max(1, Math.Round(span))} min"));
@@ -332,24 +229,12 @@ public sealed class ClaimService(
         return list;
     }
 
-    public async Task<Claim> SignAsync(string token, SignRequest req, string baseUrl, CancellationToken ct)
+    public async Task<Claim> SignAsync(string token, SignRequest req, CancellationToken ct)
     {
         var c = await OpenAsync(token, ct);
         if (c.Status != ClaimStatus.ReadyToSign) throw new AppError(409, "The report is not ready to sign yet");
         if (!req.Agree) throw new AppError(400, "Please confirm the declaration");
         var sig = ParsePngDataUrl(req.SignaturePng) ?? throw new AppError(400, "Signature missing");
-        if (req.Dispute is { } d)
-        {
-            var reasons = (d.Reasons ?? []).Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()[..Math.Min(r.Trim().Length, 80)]).Distinct().Take(6).ToList();
-            var note = (d.Note ?? "").Trim(); if (note.Length > 1000) note = note[..1000];
-            if (reasons.Count == 0 && note.Length == 0) throw new AppError(400, "Tell us what is wrong with the report");
-            c.Dispute = new CustomerDispute(reasons, note, Now);
-            c.Flagged = true;
-            c.Checks.RemoveAll(x => x.Text.StartsWith("Customer requested", StringComparison.Ordinal));
-            c.Checks.Insert(0, new(false, "Customer requested a manual review: " + string.Join("; ", reasons.Count > 0 ? reasons : ["see note"])));
-        }
-        else c.Dispute = null;
-        if (req.Language is "ar" or "en") c.Language = req.Language;
 
         c.SignaturePath = await files.SaveAsync(c.ClaimNo, "signature.png", new MemoryStream(sig), ct);
         c.SignedAt = Now;
@@ -359,25 +244,7 @@ public sealed class ClaimService(
         c.Status = ClaimStatus.ErpFailed; // becomes Filed once the ERP accepts it
         await store.SaveAsync(c, ct);
         await PushToErpAsync(c, ct);
-        if (c.Dispute != null)
-        {
-            var console = $"{(string.IsNullOrWhiteSpace(_o.PublicBaseUrl) ? baseUrl : _o.PublicBaseUrl).TrimEnd('/')}/#records";
-            c.UwNotice = await uw.SendReviewRequestAsync(c, files.FullPath(c.ReportPath), console, ct);
-            var copy = await files.SaveAsync(c.ClaimNo, "report-customer.html", new MemoryStream(Encoding.UTF8.GetBytes(reports.Render(c, embedImages: true, forCustomer: true, lang: c.Language))), ct);
-            c.CustomerNotice = await uw.SendCustomerReviewReceiptAsync(c, files.FullPath(copy), ct);
-            await store.SaveAsync(c, ct);
-        }
         return c;
-    }
-
-    /// <summary>The customer's copy of the report: a draft before signing, the signed copy for 7 days after.</summary>
-    public async Task<string> CustomerReportAsync(string token, string? lang, CancellationToken ct)
-    {
-        var c = await store.FindByTokenAsync(token, ct) ?? throw new AppError(404, "link-invalid");
-        var signed = c.Status is ClaimStatus.Filed or ClaimStatus.ErpFailed;
-        if (signed ? Now > (c.SignedAt ?? Now).AddDays(7) : Now >= c.ExpiresAt) throw new AppError(410, "link-expired");
-        if (!signed && c.Status != ClaimStatus.ReadyToSign) throw new AppError(409, "The report is not ready yet");
-        return reports.Render(c, embedImages: true, forCustomer: true, lang: lang is "ar" or "en" ? lang : c.Language);
     }
 
     public async Task<Claim> RetryErpAsync(string claimNo, CancellationToken ct)
@@ -408,8 +275,6 @@ public sealed class ClaimService(
         checks = c.Checks,
         signature = new { signedBy = c.CustomerName, c.SignedAt, reportSha256 = c.ReportHash },
         aiReview = c.AiReview,
-        customerDispute = c.Dispute,
-        comparison = c.Comparison is { } cm ? new { cm.Status, cm.Message, cm.PreviousClaimNo, cm.Summary, items = cm.Items.Select(i => new { position = i.Label, i.Verdict, i.Note }) } : null,
         routing = new { department = "Underwriting", handler = c.Handler, flaggedForReview = c.Flagged, ai = c.AiStatus },
     };
 
@@ -419,7 +284,6 @@ public sealed class ClaimService(
         $"Findings: {c.Findings.Count} ({string.Join(", ", c.Findings.GroupBy(f => f.Severity).Select(g => $"{g.Count()} {g.Key}"))})\n" +
         $"Signed: {c.SignedAt:yyyy-MM-dd HH:mm} UTC · SHA-256 {c.ReportHash}\n" +
         (c.AiReview is { } ar ? $"AI review: {ar.Recommendation} — {ar.Summary}\n" : "") +
-        (c.Dispute != null ? $"⚠ Customer requested a manual review: {string.Join("; ", c.Dispute.Reasons)} {c.Dispute.Note}\n" : "") +
         (c.Flagged ? $"⚠ Flagged for UW review — handler {c.Handler}" : $"Handler: {c.Handler}");
 
     private string ComputeReportHash(Claim c, string signatureSha)
@@ -429,13 +293,12 @@ public sealed class ClaimService(
             c.ClaimNo, c.PolicyNo, c.Vehicle,
             findings = c.Findings.Select(f => new { f.Type, f.Part, f.Severity, f.Confidence, f.PhotoId }),
             photos = c.Photos.OrderBy(p => p.Slot, StringComparer.Ordinal).Select(p => new { p.Slot, p.Sha256, p.ReceivedAt, p.Location }),
-            c.SignedAt, signatureSha, c.Dispute,
+            c.SignedAt, signatureSha,
         }, json);
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     // ---------- helpers ----------
-    public Task<Claim?> FindByTokenAsync(string token, CancellationToken ct) => store.FindByTokenAsync(token, ct);
     public async Task<Claim> Required(string claimNo, CancellationToken ct) => await store.GetAsync(claimNo, ct) ?? throw new AppError(404, "Claim not found");
     private static string NewClaimNo() => $"CLM-{DateTime.UtcNow:yy}-{RandomNumberGenerator.GetInt32(100000, 999999)}";
 
@@ -457,8 +320,7 @@ public sealed class ClaimService(
 
 public sealed record NewClaimRequest(string PolicyNo, string? ClaimNo, DateOnly? IncidentDate, string? Handler, string? Channel);
 public sealed record ConsentRequest(bool Agree, double? Lat, double? Lng, double? Acc, string? Language);
-public sealed record SignRequest(bool Agree, string? SignaturePng, DisputeRequest? Dispute = null, string? Language = null);
-public sealed record DisputeRequest(List<string>? Reasons, string? Note);
+public sealed record SignRequest(bool Agree, string? SignaturePng);
 public sealed record PhotoUpload(string Slot, Stream Data, long Length, double? Lat, double? Lng, double? Acc,
-    DateTimeOffset? CapturedAt, bool Live, string? QualityIssues, bool QualityOverride, string? Place = null);
+    DateTimeOffset? CapturedAt, bool Live, string? QualityIssues, bool QualityOverride);
 public sealed class AppError(int status, string message) : Exception(message) { public int Status { get; } = status; }

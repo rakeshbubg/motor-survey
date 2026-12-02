@@ -16,7 +16,6 @@ services:
       Odoo__ApiKey: ${ODOO_API_KEY:-}
       Messaging__Email__User: ${GMAIL_USER:-}
       Messaging__Email__Password: ${GMAIL_APP_PASSWORD:-}
-      Messaging__UwEmail: ${UW_EMAIL:-}
       Messaging__Twilio__AccountSid: ${TWILIO_SID:-}
       Messaging__Twilio__AuthToken: ${TWILIO_TOKEN:-}
       Messaging__Twilio__SmsFrom: ${TWILIO_SMS_FROM:-}

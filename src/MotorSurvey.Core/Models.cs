@@ -46,6 +46,14 @@ public sealed class Claim
     public bool Reviewed { get; set; }
     public DateTimeOffset? ReviewedAt { get; set; }
     public string? ReviewNote { get; set; }
+    /// <summary>Set when the customer asks for a manual review before signing.</summary>
+    public CustomerDispute? Dispute { get; set; }
+    /// <summary>Delivery note of the manual-review email to UW.</summary>
+    public string? UwNotice { get; set; }
+    /// <summary>Delivery note of the confirmation email to the customer.</summary>
+    public string? CustomerNotice { get; set; }
+    /// <summary>Comparison with photos from an earlier claim on the same vehicle (internal).</summary>
+    public Comparison? Comparison { get; set; }
 
     public bool LinkUsable(DateTimeOffset now) =>
         now < ExpiresAt && Status is ClaimStatus.LinkSent or ClaimStatus.InSurvey or ClaimStatus.Analysing or ClaimStatus.ReadyToSign;
@@ -82,6 +90,8 @@ public sealed class Photo
     public bool LiveCamera { get; set; }
     public string Quality { get; set; } = "ok";
     public bool QualityOverride { get; set; }
+    /// <summary>Street address the phone looked up for the stamp (may be empty).</summary>
+    public string? Place { get; set; }
 }
 
 public sealed class Finding
@@ -95,9 +105,39 @@ public sealed class Finding
     public float[]? Box { get; set; }             // x, y, w, h as fractions of the image
     public bool NeedsReview { get; set; }
     public string? Note { get; set; }
+    /// <summary>Arabic part name and note from the AI, for the Arabic report.</summary>
+    public string? PartAr { get; set; }
+    public string? NoteAr { get; set; }
 }
 
 public sealed record EvidenceCheck(bool? Ok, string Text);
+
+/// <summary>Customer disagrees with the report: what is wrong and their note.</summary>
+public sealed record CustomerDispute(List<string> Reasons, string Note, DateTimeOffset At);
+
+/// <summary>Before/after comparison with the latest earlier claim on the same policy, plate or VIN.</summary>
+public sealed class Comparison
+{
+    public string Status { get; set; } = "none";      // none | ok | no-ai | error
+    public string Message { get; set; } = "";
+    public string? PreviousClaimNo { get; set; }
+    public DateTimeOffset? PreviousDate { get; set; }
+    public string? Summary { get; set; }
+    public List<ComparisonItem> Items { get; set; } = [];
+}
+
+public sealed class ComparisonItem
+{
+    public string Slot { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string PreviousPhotoId { get; set; } = "";
+    /// <summary>Stored path of the earlier photo (for the report).</summary>
+    public string PreviousPath { get; set; } = "";
+    public string CurrentPhotoId { get; set; } = "";
+    /// <summary>New damage | Pre-existing | Repaired | No change | Different vehicle | Cannot compare | Not compared</summary>
+    public string Verdict { get; set; } = "Not compared";
+    public string? Note { get; set; }
+}
 
 /// <summary>AI review for UW. Recommendation: Approve | Inspect | Refer.</summary>
 public sealed record AiReview(string Recommendation, string Summary, List<string> Reasons, double Confidence);

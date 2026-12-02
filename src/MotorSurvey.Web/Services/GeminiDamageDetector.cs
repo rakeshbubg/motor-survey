@@ -27,7 +27,7 @@ public sealed class GeminiOptions
 /// Damage check with Google Gemini (vision). One request per survey with all photos.
 /// Free tier: Google may use the content to improve its products — use test cars for demos, the paid tier or your own model for real customers.
 /// </summary>
-public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector
+public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector, IImageComparer
 {
     private volatile bool _vertex = o.ForceVertex;   // learned on the first call in Auto mode
     public string Name => $"Gemini ({o.Model}{(_vertex ? ", Vertex AI" : "")})";
@@ -68,7 +68,7 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
                 float B(int k) => box is { Count: 4 } ? Math.Clamp(Float(box[k]), 0, 1) : 0;
                 var type = Str(f["type"]) switch { "Scratch" => "Scratch", "Minor dent" => "Minor dent", "Dent" => "Dent", _ => "Other" };
                 return new DetectedDamage(type, Str(f["part"]) is { Length: > 0 } part ? part : photos[i].Slot.Label,
-                    Math.Clamp(Float(f["confidence"]), 0, 1), B(0), B(1), B(2), B(3), Str(f["severity"]), Str(f["note"]));
+                    Math.Clamp(Float(f["confidence"]), 0, 1), B(0), B(1), B(2), B(3), Str(f["severity"]), Str(f["note"]), Null(Str(f["part_ar"])), Null(Str(f["note_ar"])));
             }).ToList();
             results.Add(new DetectionResult(dmg, Null(Str(p["plate"])), Null(Str(p["vin"])), Null(Str(p["odometer"])), Null(Str(p["issue"]))));
         }
@@ -87,6 +87,47 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
         }
         return new BatchDetection(results, review);
     }
+
+    public async Task<ComparisonResult> CompareAsync(IReadOnlyList<ComparePair> pairs, CancellationToken ct)
+    {
+        var parts = new JsonArray { new JsonObject { ["text"] = ComparePrompt(pairs.Count) } };
+        for (int i = 0; i < pairs.Count; i++)
+        {
+            var p = pairs[i];
+            parts.Add(new JsonObject { ["text"] = $"Pair {i + 1}: {p.Slot.Label}. BEFORE (earlier claim, {p.PreviousDate:yyyy-MM-dd}):" });
+            parts.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = Mime(p.PreviousPath), ["data"] = Convert.ToBase64String(await File.ReadAllBytesAsync(p.PreviousPath, ct)) } });
+            parts.Add(new JsonObject { ["text"] = $"Pair {i + 1}: {p.Slot.Label}. NOW (this claim):" });
+            parts.Add(new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = Mime(p.CurrentPath), ["data"] = Convert.ToBase64String(await File.ReadAllBytesAsync(p.CurrentPath, ct)) } });
+        }
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray { new JsonObject { ["role"] = "user", ["parts"] = parts } },
+            ["generationConfig"] = new JsonObject { ["responseMimeType"] = "application/json", ["temperature"] = 0.1 },
+        };
+        var root = JsonNode.Parse(StripFence(await CallAsync(body.ToJsonString(), ct))) as JsonObject ?? throw new InvalidOperationException("Empty AI reply");
+        string[] allowed = ["New damage", "Pre-existing", "Repaired", "No change", "Different vehicle", "Cannot compare"];
+        var list = (root["pairs"] as JsonArray ?? []).OfType<JsonObject>().Select(x =>
+        {
+            var v = Str(x["verdict"]);
+            return new PairVerdict(Int(x["n"]), allowed.FirstOrDefault(a => a.Equals(v, StringComparison.OrdinalIgnoreCase)) ?? "Cannot compare", Str(x["note"]));
+        }).ToList();
+        return new ComparisonResult(list, Str(root["summary"]));
+    }
+
+    private static string ComparePrompt(int n) => $$"""
+You are a motor-insurance surveyor. You get {{n}} pairs of photos of what should be the SAME vehicle from the SAME position:
+BEFORE = from an earlier claim, NOW = from the current claim. Ignore the dark date/GPS stamp band at the bottom of each photo.
+For each pair decide "verdict":
+- "New damage": damage visible NOW that is not in BEFORE.
+- "Pre-existing": the damage visible NOW was already there in BEFORE (possible old damage claimed again).
+- "Repaired": damage in BEFORE is gone NOW.
+- "No change": no damage difference.
+- "Different vehicle": colour, model or plate clearly differ between BEFORE and NOW.
+- "Cannot compare": angle, light or framing too different to judge.
+"note": one short sentence naming the part and what changed.
+Then "summary": 1-2 sentences for the underwriter.
+Reply with only JSON: {"pairs":[{"n":1,"verdict":"No change","note":""}],"summary":""}
+""";
 
     private async Task<string> CallAsync(string json, CancellationToken ct)
     {
@@ -138,7 +179,7 @@ Each photo has a dark band at the bottom with the capture date, time, GPS and cl
 Insured vehicle on the policy: {{c.Make}} {{c.Model}} {{(c.Year > 0 ? c.Year.ToString(CultureInfo.InvariantCulture) : "")}}, colour {{c.Colour}}, plate {{c.PlateNo}}. Incident date: {{c.IncidentDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "unknown"}}.
 For every photo:
 - List each visible exterior fault. "type" must be one of: "Scratch", "Minor dent", "Dent", "Other" (Other = cracked or broken lamp, glass crack, paint chip, bumper misalignment, tyre damage, missing part; say what in "note").
-- "part": the vehicle part, e.g. "Front bumper, left side", "Front-left door".
+- "part": the vehicle part, e.g. "Front bumper, left side", "Front-left door". Also "part_ar": the same in Arabic as used in Kuwait (e.g. "الصدام الأمامي، الجهة اليسرى"), and "note_ar": the note in Arabic ("" if no note).
 - "severity": "Low" (cosmetic, polish or touch-up), "Medium" (panel repair and paint), "High" (part replacement likely).
 - "confidence": 0 to 1. Only report what you can actually see; normal reflections, dirt and shadows are not damage.
 - "box": [x, y, w, h] around the damage as fractions (0-1) of the image width/height.
@@ -153,7 +194,7 @@ Then write a "review" for the underwriter (the customer never sees it):
 - "reasons": short bullet reasons for the recommendation. "confidence": 0 to 1.
 Do not estimate repair costs.
 Reply with only JSON:
-{"photos":[{"n":1,"findings":[{"type":"Scratch","part":"Front bumper, left side","severity":"Low","confidence":0.82,"box":[0.1,0.5,0.2,0.1],"note":""}],"plate":"","vin":"","odometer":"","issue":""}],
+{"photos":[{"n":1,"findings":[{"type":"Scratch","part":"Front bumper, left side","severity":"Low","confidence":0.82,"box":[0.1,0.5,0.2,0.1],"note":"","part_ar":"الصدام الأمامي، الجهة اليسرى","note_ar":""}],"plate":"","vin":"","odometer":"","issue":""}],
  "review":{"recommendation":"Approve","summary":"","reasons":[""],"confidence":0.8} }
 """;
 

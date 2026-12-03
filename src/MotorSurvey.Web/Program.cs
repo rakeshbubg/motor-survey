@@ -188,6 +188,51 @@ app.MapPost("/api/auth/forgot", async (LoginRequest r, string? portal, HttpReque
 }).RequireRateLimiting("survey");
 static string MaskEmail(string e) { var at = e.IndexOf('@'); return at <= 1 ? e : e[0] + new string('•', Math.Min(6, at - 1)) + e[at..]; }
 app.MapGet("/login", (HttpContext ctx) => PageResult(ctx, "login.html"));
+// "Is this report genuine?" — opened by the QR code printed on every signed report
+app.MapGet("/verify/{claimNo}", async (string claimNo, string? h, IClaimStore store, CancellationToken ct) =>
+{
+    static string Esc(string? x) => System.Net.WebUtility.HtmlEncode(x ?? "");
+    var c = (await store.ListAsync(ct)).FirstOrDefault(x => string.Equals(x.ClaimNo, claimNo, StringComparison.OrdinalIgnoreCase));
+    var hash = (h ?? "").Trim().ToLowerInvariant();
+    var ok = c is { ReportHash: { Length: > 0 } rh } && hash.Length >= 16 && rh.StartsWith(hash, StringComparison.Ordinal);
+    string body;
+    if (ok)
+    {
+        var signedAt = c!.SignedAt?.ToOffset(TimeSpan.FromHours(3)).ToString("dd MMM yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " (Kuwait)";
+        var plate = c.Vehicle.PlateNo ?? "";
+        var maskedPlate = plate.Length > 3 ? new string('•', plate.Length - 3) + plate[^3..] : plate;
+        body = $"""
+<div class="res ok"><span class="ic">✓</span><div><h1>Genuine report</h1><p>This report was issued by Uni Claims and has not been changed.</p></div></div>
+<div class="rows">
+<div><span>Insurance company</span><b>{Esc(c.CompanyName)}</b></div>
+<div><span>Claim no.</span><b>{Esc(c.ClaimNo)}</b></div>
+<div><span>Vehicle</span><b>{Esc($"{c.Vehicle.Make} {c.Vehicle.Model} {c.Vehicle.Year}".Trim())} · plate {Esc(maskedPlate)}</b></div>
+<div><span>Signed by the customer</span><b>{Esc(signedAt)}</b></div>
+<div><span>Photos · damage items</span><b>{c.Photos.Count} · {c.Findings.Count}</b></div>
+<div><span>Report fingerprint</span><b class="fp">{Esc(c.ReportHash)}</b></div>
+</div>
+<p class="note">Check that the fingerprint above is the same as the one printed on your copy. If anything on the paper is different from this page, the paper copy was changed.</p>
+""";
+    }
+    else body = """
+<div class="res bad"><span class="ic">!</span><div><h1>Not verified</h1><p>We could not match this report. It may have been changed, or the QR code is damaged.</p></div></div>
+<p class="note">Contact the insurance company that issued the report and give them the claim number printed on it.</p>
+""";
+    var html = $$"""
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Report check · Uni Claims</title><style>
+body{margin:0;font:16px/1.5 Arial,"Segoe UI",sans-serif;color:#111;background:#f4f4f2}
+.w{max-width:560px;margin:0 auto;padding:24px 16px}.logo{height:44px;margin-bottom:18px}
+.card{background:#fff;border:1px solid #ddd;border-radius:14px;padding:18px}
+.res{display:flex;gap:14px;align-items:center;padding:14px;border-radius:12px;margin-bottom:14px}.res h1{margin:0;font-size:22px}.res p{margin:2px 0 0}
+.ok{background:#e6f4ea}.bad{background:#fde3e1}.ic{flex:none;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;font-size:24px;font-weight:800;color:#fff}
+.ok .ic{background:#2e7d32}.bad .ic{background:#c62828}
+.rows div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #eee}.rows span{color:#666}.rows b{text-align:right;overflow-wrap:anywhere}
+.fp{font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:400}.note{color:#555;font-size:14px;margin:14px 0 0}
+</style></head><body><div class="w"><img src="/img/uniclaims-logo.png" alt="Uni Claims" class="logo"><div class="card">{{body}}</div></div></body></html>
+""";
+    return Results.Content(html, "text/html; charset=utf-8");
+}).RequireRateLimiting("survey");
 // a company's logo (public: shown on the customer's survey page)
 app.MapGet("/api/brand/{id}/logo", (string id, CompanyStore companies) =>
 {

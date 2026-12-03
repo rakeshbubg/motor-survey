@@ -102,7 +102,39 @@ public sealed class MapTiles(IHttpClientFactory http, IConfiguration cfg, ILogge
             sb.Append("<span style=\"position:absolute;right:0;bottom:0;background:rgba(255,255,255,.85);font-size:10px;padding:1px 5px;direction:ltr\">© OpenStreetMap contributors</span></div>");
             return sb.ToString();
         }
-        catch (Exception ex) { log.LogWarning("Map tiles unavailable: {Msg}", ex.Message); return null; }
+        catch (Exception ex) { log.LogWarning("Map tiles unavailable, using the drawn location map: {Msg}", ex.Message); return Drawn(pts, mid); }
+    }
+
+    /// <summary>Location picture that needs no internet: grid, north arrow, photo points, pin, scale and coordinates.</summary>
+    public static string Drawn(IReadOnlyList<GeoPoint> pts, GeoPoint mid)
+    {
+        const double W = 420, H = 210;
+        double mx(GeoPoint g) => (g.Lng - mid.Lng) * 111320 * Math.Cos(mid.Lat * Math.PI / 180);
+        double my(GeoPoint g) => (g.Lat - mid.Lat) * 111320;
+        var r = Math.Max(60, pts.Max(g => Math.Max(Math.Abs(mx(g)), Math.Abs(my(g))))) * 1.6;   // metres from centre to edge (height)
+        var k = (H / 2 - 16) / r;                                                                  // pixels per metre
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"<svg class=\"smap\" viewBox=\"0 0 {W} {H}\" xmlns=\"http://www.w3.org/2000/svg\" style=\"display:block;width:100%;height:auto;border:1px solid #ddd;border-radius:6px;background:#eef2f5\" role=\"img\" aria-label=\"Survey location\">");
+        for (var x = 0; x <= W; x += 30) sb.Append($"<line x1=\"{x}\" y1=\"0\" x2=\"{x}\" y2=\"{H}\" stroke=\"#dde3e8\" stroke-width=\"1\"/>");
+        for (var y = 0; y <= H; y += 30) sb.Append($"<line x1=\"0\" y1=\"{y}\" x2=\"{W}\" y2=\"{y}\" stroke=\"#dde3e8\" stroke-width=\"1\"/>");
+        // accuracy / survey area circle
+        var area = Math.Max(14, pts.Max(g => Math.Sqrt(mx(g) * mx(g) + my(g) * my(g))) * k + 12);
+        sb.Append($"<circle cx=\"{F(W / 2)}\" cy=\"{F(H / 2)}\" r=\"{F(area)}\" fill=\"#1a73e8\" fill-opacity=\".10\" stroke=\"#1a73e8\" stroke-opacity=\".45\" stroke-dasharray=\"4 3\"/>");
+        foreach (var g in pts.Distinct())
+            sb.Append($"<circle cx=\"{F(W / 2 + mx(g) * k)}\" cy=\"{F(H / 2 - my(g) * k)}\" r=\"5\" fill=\"#1a73e8\" stroke=\"#fff\" stroke-width=\"2\"/>");
+        // pin
+        sb.Append($"<g transform=\"translate({F(W / 2)},{F(H / 2)})\"><path d=\"M0 0 C-4 -10 -14 -16 -14 -27 A14 14 0 1 1 14 -27 C14 -16 4 -10 0 0Z\" fill=\"#d93025\" stroke=\"#fff\" stroke-width=\"2\"/><circle cx=\"0\" cy=\"-27\" r=\"5\" fill=\"#fff\"/></g>");
+        // north arrow
+        sb.Append("<g transform=\"translate(24,30)\"><path d=\"M0 -18 L8 8 L0 3 L-8 8Z\" fill=\"#333\"/><text x=\"0\" y=\"24\" font-family=\"Arial\" font-size=\"12\" font-weight=\"700\" text-anchor=\"middle\" fill=\"#333\">N</text></g>");
+        // scale bar: a round number of metres about 1/5 of the width
+        var target = W / 5 / k; var nice = new[] { 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000 }.OrderBy(v => Math.Abs(v - target)).First();
+        var len = nice * k;
+        sb.Append($"<g transform=\"translate({F(W - 16 - len)},{H - 14})\"><rect x=\"-8\" y=\"-16\" width=\"{F(len + 16)}\" height=\"26\" rx=\"4\" fill=\"#fff\" fill-opacity=\".85\"/><path d=\"M0 0 H{F(len)} M0 -5 V4 M{F(len)} -5 V4\" stroke=\"#333\" stroke-width=\"2\" fill=\"none\"/><text x=\"{F(len / 2)}\" y=\"-4\" font-family=\"Arial\" font-size=\"11\" text-anchor=\"middle\" fill=\"#333\">{(nice >= 1000 ? (nice / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + " km" : nice + " m")}</text></g>");
+        // coordinates label
+        var label = $"{mid.Lat.ToString("0.00000", CultureInfo.InvariantCulture)}, {mid.Lng.ToString("0.00000", CultureInfo.InvariantCulture)} · {pts.Count} photo point{(pts.Count == 1 ? "" : "s")}";
+        sb.Append($"<g transform=\"translate(12,{H - 12})\"><rect x=\"-6\" y=\"-16\" width=\"{F(label.Length * 5.9 + 12)}\" height=\"24\" rx=\"4\" fill=\"#fff\" fill-opacity=\".9\"/><text x=\"0\" y=\"0\" font-family=\"Arial\" font-size=\"10.5\" fill=\"#222\" direction=\"ltr\">{label}</text></g>");
+        sb.Append("</svg>");
+        return sb.ToString();
     }
 
     private static double Meters(GeoPoint a, GeoPoint b)

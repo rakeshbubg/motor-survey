@@ -91,7 +91,14 @@
       <section class="card" style="margin-top:16px" id="brandSec">
         <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Report branding</h2>
           <div class="row" style="gap:8px"><a class="btn sm" target="_blank" rel="noopener" id="pvEn">Preview PDF (English)</a><a class="btn sm" target="_blank" rel="noopener" id="pvAr">Preview (Arabic)</a></div></div>
-        <p class="note" style="margin:4px 0 12px">The company logo (upload it at the top of this page) shows at the top right of every report. The footer prints at the bottom of every page.</p>
+        <p class="note" style="margin:4px 0 12px">The company logo shows at the top right of every report. The footer prints at the bottom of every page.</p>
+        <div class="f" style="margin:0 0 12px">Company logo
+          <div class="row" style="gap:12px;align-items:center;margin-top:6px;flex-wrap:wrap">
+            <div class="logo-box">${c.logo ? `<img src="${esc(c.logo)}?v=${Date.now()}" alt="Company logo">` : '<span class="note">No logo yet</span>'}</div>
+            <label class="btn sm">Upload logo<input type="file" id="logoIn2" accept="image/png,image/jpeg,image/webp" hidden></label>
+            ${c.logo ? '<button type="button" class="sm" id="rmLogo2">Remove</button>' : ''}
+            <span class="note">PNG, JPG or WebP, under 1 MB. A wide logo with a transparent background looks best.</span>
+          </div></div>
         <form id="brandF" class="stack" style="gap:10px">
           <label class="f" style="margin:0">Footer · English (up to 3 lines; empty = company name)<textarea name="en" rows="3" maxlength="400" placeholder="${esc(c.defaultEn)}">${esc(c.footerEn)}</textarea></label>
           <label class="f" style="margin:0">Footer · Arabic (used on Arabic reports; English is used if empty)<textarea name="ar" rows="3" dir="rtl" maxlength="400" placeholder="${esc(c.defaultAr)}">${esc(c.footerAr)}</textarea></label>
@@ -131,6 +138,8 @@
       try { await api(`/companies/${c.id}/branding`, json('PUT', { footerEn: f.en.value, footerAr: f.ar.value, showClaim: f.cn.checked })); await loadCompanies(); acct.popup('Branding saved', 'New reports for this company will use the logo and footer.'); }
       catch (x) { oops(x); }
     };
+    $('#logoIn2').onchange = $('#logoIn').onchange;
+    if ($('#rmLogo2')) $('#rmLogo2').onclick = async () => { try { await api(`/companies/${c.id}/logo`, { method: 'DELETE' }); await loadCompanies(); } catch (x) { oops(x); } };
     $('#addUser').onclick = () => userForm(c);
     loadUsers(c);
   }

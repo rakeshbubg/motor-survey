@@ -98,6 +98,10 @@ public sealed class Photo
     public bool QualityOverride { get; set; }
     /// <summary>Street address the phone looked up for the stamp (may be empty).</summary>
     public string? Place { get; set; }
+    /// <summary>Metres from the first photo with GPS (the car's spot); null for the first photo or without GPS.</summary>
+    public double? FromFirstM { get; set; }
+    /// <summary>The customer saw the "away from the car" pop-up and chose to continue.</summary>
+    public bool FarWarned { get; set; }
 }
 
 public sealed class Finding

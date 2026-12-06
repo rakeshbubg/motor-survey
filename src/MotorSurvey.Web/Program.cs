@@ -250,6 +250,7 @@ object ClientView(Claim c, SurveyOptions o) => new
     map = ReportRenderer.Map(c.Photos.Where(p => p.Location != null).Select(p => p.Location!)) is { } m ? new { m.Embed, m.Link, spread = Math.Round(m.SpreadM) } : null,
     c.AiStatus, c.AiMessage, c.Flagged, c.Findings, c.Checks, o.AllowFileFallback, o.AllowGallery, o.RequireGps, o.MaxPhotoMb,
     company = new { name = c.CompanyName, nameAr = c.CompanyNameAr, logo = $"/api/brand/{c.CompanyId}/logo" },
+    distanceLimitM = app.Services.GetRequiredService<CompanyStore>().Get(c.CompanyId)?.PhotoDistanceM ?? 3,
 };
 s.MapGet("", async (string token, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) =>
 {
@@ -272,7 +273,7 @@ s.MapPost("/photos", async (string token, HttpRequest http, ClaimService svc, Ca
     static double? D(string? v) => double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
     await using var stream = file.OpenReadStream();
     var p = await svc.AddPhotoAsync(token, new PhotoUpload(form["slot"].ToString(), stream, file.Length, D(form["lat"]), D(form["lng"]), D(form["acc"]),
-        DateTimeOffset.TryParse(form["capturedAt"], out var t) ? t : null, form["live"] == "true", form["quality"], form["qualityOverride"] == "true", form["place"]), ct);
+        DateTimeOffset.TryParse(form["capturedAt"], out var t) ? t : null, form["live"] == "true", form["quality"], form["qualityOverride"] == "true", form["place"], form["farWarned"] == "true"), ct);
     return Results.Ok(new { p.Slot, p.ReceivedAt, p.Quality, gps = p.Location != null });
 }).DisableAntiforgery();
 s.MapGet("/photos/{slot}", async (string token, string slot, ClaimService svc, IFileStore files, CancellationToken ct) =>
@@ -388,11 +389,12 @@ static string CleanFooter(string? t, string what)
     if (s2.Length > 400) throw new AppError(400, $"The {what} footer is too long (400 characters at most).");
     return s2;
 }
-object BrandingInfo(Company c) => new { c.Id, c.Name, logo = c.HasLogo ? $"/api/brand/{c.Id}/logo" : null, c.FooterEn, c.FooterAr, showClaim = c.FooterShowClaim,
+object BrandingInfo(Company c) => new { c.Id, c.Name, logo = c.HasLogo ? $"/api/brand/{c.Id}/logo" : null, c.FooterEn, c.FooterAr, showClaim = c.FooterShowClaim, distanceM = c.PhotoDistanceM,
     defaultEn = ReportRenderer.DefaultFooter(c, false), defaultAr = ReportRenderer.DefaultFooter(c, true) };
 Company SaveBranding(Company c, BrandingSave r, CompanyStore cs)
 {
     c.FooterEn = CleanFooter(r.FooterEn, "English"); c.FooterAr = CleanFooter(r.FooterAr, "Arabic"); c.FooterShowClaim = r.ShowClaim ?? true;
+    if (r.DistanceM is { } dm) c.PhotoDistanceM = dm is >= 1 and <= 1000 ? Math.Round(dm, 1) : throw new AppError(400, "Photo distance: enter 1 to 1000 metres.");
     cs.Upsert(c); return c;
 }
 async Task<Company> SaveLogo(Company c, HttpRequest http, CompanyStore cs, CancellationToken ct)
@@ -613,7 +615,7 @@ object UserRow(StaffUser u) => new { u.Username, u.Email, fullName = u.DisplayNa
     locked = u.LockedUntil > DateTimeOffset.UtcNow, mustChange = u.MustChangePassword };
 object CompanyRow(Company c, UserStore users) => new { c.Id, c.Name, c.NameAr, c.ContactEmail, logo = c.HasLogo ? $"/api/brand/{c.Id}/logo" : null,
     c.LicenseKey, c.LicenseIssued, c.LicenseExpires, c.DaysLeft, c.Status, users = users.OfCompany(c.Id).Count, maxUsers = CompanyStore.MaxUsers, c.CreatedAt,
-    c.FooterEn, c.FooterAr, c.FooterShowClaim, defaultEn = ReportRenderer.DefaultFooter(c, false), defaultAr = ReportRenderer.DefaultFooter(c, true) };
+    c.FooterEn, c.FooterAr, c.FooterShowClaim, distanceM = c.PhotoDistanceM, defaultEn = ReportRenderer.DefaultFooter(c, false), defaultAr = ReportRenderer.DefaultFooter(c, true) };
 Company Co(CompanyStore cs, string id) => cs.Get(id) is { Deleted: false } c ? c : throw new AppError(404, "Company not found");
 
 ubg.MapGet("/me", (HttpContext h, UserStore users) => { var u = users.Find(Me(h).Username)!; return Results.Ok(new { u.Username, u.DisplayName, u.Email, mustChange = u.MustChangePassword }); });
@@ -718,7 +720,7 @@ static string StatusText(Claim c) => c.Status switch
 };
 
 public sealed record ReviewRequest(string? Note);
-public sealed record BrandingSave(string? FooterEn, string? FooterAr, bool? ShowClaim);
+public sealed record BrandingSave(string? FooterEn, string? FooterAr, bool? ShowClaim, double? DistanceM = null);
 public sealed record ProfileSave(string? FullName, string? Username, string? Email);
 public sealed record ErpConfigRequest(string Provider, OdooOptions? Odoo, string? ApiKey);
 public partial class Program;

@@ -140,11 +140,21 @@ public sealed class ClaimService(
             Quality = string.IsNullOrWhiteSpace(up.QualityIssues) ? "ok" : up.QualityIssues!, QualityOverride = up.QualityOverride,
             Place = string.IsNullOrWhiteSpace(up.Place) ? null : up.Place.Trim()[..Math.Min(up.Place.Trim().Length, 200)],
         };
+        photo.FarWarned = up.FarWarned;
+        if (photo.Location is { } here && c.Photos.Where(x => x.Slot != slot.Key && x.Location != null).OrderBy(x => x.ReceivedAt).FirstOrDefault() is { Location: { } first })
+            photo.FromFirstM = Math.Round(MetresBetween(first, here), 1);
         c.Photos.RemoveAll(x => x.Slot == slot.Key);   // retake replaces the previous photo for that position
         c.Photos.Add(photo);
         if (c.Status == ClaimStatus.ReadyToSign) { c.Status = ClaimStatus.InSurvey; c.AiStatus = "pending"; c.Findings.Clear(); c.AiReview = null; }
         await store.SaveAsync(c, ct);
         return photo;
+    }
+
+    public static double MetresBetween(GeoPoint a, GeoPoint b)
+    {
+        double rad = Math.PI / 180, dLat = (b.Lat - a.Lat) * rad, dLng = (b.Lng - a.Lng) * rad;
+        var h = Math.Sin(dLat / 2) * Math.Sin(dLat / 2) + Math.Cos(a.Lat * rad) * Math.Cos(b.Lat * rad) * Math.Sin(dLng / 2) * Math.Sin(dLng / 2);
+        return 2 * 6371000 * Math.Asin(Math.Min(1, Math.Sqrt(h)));
     }
 
     public async Task<Claim> RequestAnalysisAsync(string token, CancellationToken ct)
@@ -508,5 +518,5 @@ public sealed record ConsentRequest(bool Agree, double? Lat, double? Lng, double
 public sealed record SignRequest(bool Agree, string? SignaturePng, DisputeRequest? Dispute = null, string? Language = null);
 public sealed record DisputeRequest(List<string>? Reasons, string? Note);
 public sealed record PhotoUpload(string Slot, Stream Data, long Length, double? Lat, double? Lng, double? Acc,
-    DateTimeOffset? CapturedAt, bool Live, string? QualityIssues, bool QualityOverride, string? Place = null);
+    DateTimeOffset? CapturedAt, bool Live, string? QualityIssues, bool QualityOverride, string? Place = null, bool FarWarned = false);
 public sealed class AppError(int status, string message) : Exception(message) { public int Status { get; } = status; }

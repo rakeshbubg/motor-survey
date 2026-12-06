@@ -103,6 +103,8 @@
           <label class="f" style="margin:0">Footer · English (up to 3 lines; empty = company name)<textarea name="en" rows="3" maxlength="400" placeholder="${esc(c.defaultEn)}">${esc(c.footerEn)}</textarea></label>
           <label class="f" style="margin:0">Footer · Arabic (used on Arabic reports; English is used if empty)<textarea name="ar" rows="3" dir="rtl" maxlength="400" placeholder="${esc(c.defaultAr)}">${esc(c.footerAr)}</textarea></label>
           <label class="check" style="margin:0"><input type="checkbox" name="cn" ${c.footerShowClaim !== false ? 'checked' : ''}><span>Show the claim number on the right of the footer</span></label>
+          <label class="f" style="margin:0">Photo distance warning (metres)<input type="number" name="dist" min="1" max="1000" step="0.5" value="${esc(c.distanceM ?? 3)}" style="max-width:160px">
+            <span class="note">The customer sees a pop-up when a photo is taken further than this from their first photo. 3 m ≈ 10 ft.</span></label>
           <div class="row" style="justify-content:flex-end;gap:8px"><span class="note" id="brandMsg"></span><button class="p sm">Save branding</button></div>
         </form></section>
 
@@ -135,7 +137,7 @@
     $('#pvAr').href = `/api/ubg/companies/${c.id}/branding/preview?lang=ar&k=${encodeURIComponent(acct.token)}`;
     $('#brandF').onsubmit = async e => {
       e.preventDefault(); const f = e.target;
-      try { await api(`/companies/${c.id}/branding`, json('PUT', { footerEn: f.en.value, footerAr: f.ar.value, showClaim: f.cn.checked })); await loadCompanies(); acct.popup('Branding saved', 'New reports for this company will use the logo and footer.'); }
+      try { await api(`/companies/${c.id}/branding`, json('PUT', { footerEn: f.en.value, footerAr: f.ar.value, showClaim: f.cn.checked, distanceM: +f.dist.value })); await loadCompanies(); acct.popup('Branding saved', 'New reports for this company will use the logo and footer.'); }
       catch (x) { oops(x); }
     };
     $('#logoIn2').onchange = $('#logoIn').onchange;

@@ -378,10 +378,41 @@
       <button ${issues.length ? 'class="y"' : ''} id="rt">${esc(t('retakeBtn'))}</button>
       ${canOverride ? `<button ${issues.length ? '' : 'class="y"'} id="ok">${esc(issues.length ? t('useReview') : t('usePhoto'))}</button>` : ''}`;
     ov.querySelector('#rt').onclick = () => { ov.remove(); URL.revokeObjectURL(url); live ? openCamera(slot) : chooseSource(slot); };
-    ov.querySelector('#ok')?.addEventListener('click', () => { ov.remove(); tries[slot.key] = 0; upload(slot, blob, url, live, issues, at, p, place); });
+    ov.querySelector('#ok')?.addEventListener('click', async () => {
+      ov.remove(); tries[slot.key] = 0;
+      const far = await farCheck(slot, p || loc);
+      if (far === 'retake') { URL.revokeObjectURL(url); return live ? openCamera(slot) : chooseSource(slot); }
+      upload(slot, blob, url, live, issues, at, p, place, far === 'far');
+    });
   }
 
-  async function upload(slot, blob, url, live, issues, at = new Date(), p = null, place = '') {
+  // ---------- distance from the car: compare with the first photo that has GPS ----------
+  function metres(a, b) {
+    const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+  /** Resolves 'ok', 'far' (customer chose to continue) or 'retake'. */
+  function farCheck(slot, g) {
+    const limit = +D.distanceLimitM || 3;
+    const first = (D.photos || []).filter(x => x.slot !== slot.key && x.lat != null && x.lng != null).sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt))[0];
+    if (!g || !first) return Promise.resolve('ok');
+    const m = metres({ lat: first.lat, lng: first.lng }, g);
+    if (m <= limit) return Promise.resolve('ok');
+    return new Promise(res => {
+      const box = document.createElement('div');
+      box.className = 'modal'; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
+      box.innerHTML = `<div class="card far-box"><div class="far-ic" aria-hidden="true">!</div><h2>${esc(t('farTitle'))}</h2>
+        <p>${esc(t('farText', { m: Math.round(m), ft: Math.round(m * 3.28084) }))}</p>
+        <div class="row" style="margin-top:14px"><button class="y" id="farRt">${esc(t('farRetake'))}</button><button id="farGo">${esc(t('farContinue'))}</button></div></div>`;
+      document.body.appendChild(box);
+      box.querySelector('#farRt').focus();
+      box.querySelector('#farRt').onclick = () => { box.remove(); res('retake'); };
+      box.querySelector('#farGo').onclick = () => { box.remove(); res('far'); };
+    });
+  }
+
+  async function upload(slot, blob, url, live, issues, at = new Date(), p = null, place = '', farWarned = false) {
     if (D.requireGps && !loc) { if (!(await ensureLocation())) { upState[slot.key] = 'fail'; refreshSlot(slot.key); return; } }
     if (thumbs[slot.key]) URL.revokeObjectURL(thumbs[slot.key]);
     thumbs[slot.key] = url; upState[slot.key] = 'up'; refreshSlot(slot.key);
@@ -392,9 +423,10 @@
     if (g) { fd.append('lat', g.lat); fd.append('lng', g.lng); fd.append('acc', g.acc); }
     if (issues.length) { fd.append('quality', issues.join(', ')); fd.append('qualityOverride', 'true'); }
     if (place) fd.append('place', place);
+    if (farWarned) fd.append('farWarned', 'true');
     try {
       const p = await api('/photos', { method: 'POST', body: fd });
-      D.photos = D.photos.filter(x => x.slot !== p.slot).concat(p);
+      D.photos = D.photos.filter(x => x.slot !== p.slot).concat({ ...p, lat: g ? g.lat : null, lng: g ? g.lng : null });
       upState[slot.key] = 'ok';
     } catch (e) {
       if (e.status === 410 || e.status === 404) return fail(e);

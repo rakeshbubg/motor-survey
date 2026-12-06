@@ -52,6 +52,10 @@ public sealed class TwilioOptions
     public string SmsFrom { get; set; } = "";
     /// <summary>WhatsApp sender, e.g. +14155238886 for the Twilio sandbox.</summary>
     public string WhatsAppFrom { get; set; } = "";
+    /// <summary>Approved WhatsApp template (Twilio Content SID, HX…). WhatsApp requires a template for business-started messages.</summary>
+    public string WhatsAppContentSid { get; set; } = "";
+    /// <summary>Which values fill the template's {{1}}, {{2}}…, e.g. "1=name;2=claim;3=link". Values: name, claim, link, company, expires, policy.</summary>
+    public string WhatsAppContentVars { get; set; } = "1=name;2=link";
     public string BaseUrl { get; set; } = "https://api.twilio.com";
     public bool IsConfigured => !string.IsNullOrWhiteSpace(AccountSid) && !string.IsNullOrWhiteSpace(AuthToken);
 }
@@ -192,7 +196,8 @@ public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactor
         var notes = new List<string>();
         if (ch.Contains("email")) notes.Add(await EmailAsync(c, url, ct));
         if (ch.Contains("sms")) notes.Add(await TwilioAsync(c.Mobile, _o.Twilio.SmsFrom, message, "SMS", ct));
-        if (ch.Contains("whatsapp")) notes.Add(await TwilioAsync("whatsapp:" + c.Mobile, string.IsNullOrWhiteSpace(_o.Twilio.WhatsAppFrom) ? "" : "whatsapp:" + _o.Twilio.WhatsAppFrom, message, "WhatsApp", ct));
+        if (ch.Contains("whatsapp")) notes.Add(await TwilioAsync("whatsapp:" + c.Mobile, string.IsNullOrWhiteSpace(_o.Twilio.WhatsAppFrom) ? "" : "whatsapp:" + _o.Twilio.WhatsAppFrom, message, "WhatsApp", ct,
+            TemplateVars(c, url)));
         if (notes.Count == 0) notes.Add($"Unknown channel '{c.Channel}'");
         var result = string.Join(" · ", notes);
         log.LogInformation("Link for {Claim}: {Result}", c.ClaimNo, result);
@@ -224,7 +229,24 @@ public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactor
         }
     }
 
-    private async Task<string> TwilioAsync(string to, string from, string body, string label, CancellationToken ct)
+    /// <summary>Values for the WhatsApp template's {{1}}, {{2}}… taken from the claim.</summary>
+    private Dictionary<string, string> TemplateVars(Claim c, string url)
+    {
+        var src = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["name"] = c.CustomerName, ["claim"] = c.ClaimNo, ["link"] = url, ["company"] = c.CompanyName, ["policy"] = c.PolicyNo,
+            ["expires"] = c.ExpiresAt.ToOffset(TimeSpan.FromHours(3)).ToString("dd MMM yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+        };
+        var vars = new Dictionary<string, string>();
+        foreach (var part in (_o.Twilio.WhatsAppContentVars ?? "").Split(';', ',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var kv = part.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (kv.Length == 2) vars[kv[0]] = src.TryGetValue(kv[1], out var v) ? v : kv[1];
+        }
+        return vars;
+    }
+
+    private async Task<string> TwilioAsync(string to, string from, string body, string label, CancellationToken ct, Dictionary<string, string>? templateVars = null)
     {
         var t = _o.Twilio;
         if (!t.IsConfigured || string.IsNullOrWhiteSpace(from)) return $"{label} not configured — copy the message and send it yourself";
@@ -233,13 +255,17 @@ public sealed class LinkSender(IOptions<MessagingOptions> opt, IHttpClientFactor
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"{t.BaseUrl.TrimEnd('/')}/2010-04-01/Accounts/{Uri.EscapeDataString(t.AccountSid)}/Messages.json")
             {
-                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["To"] = to, ["From"] = from, ["Body"] = body }),
+                Content = new FormUrlEncodedContent(templateVars != null && !string.IsNullOrWhiteSpace(t.WhatsAppContentSid)
+                    ? new Dictionary<string, string> { ["To"] = to, ["From"] = from, ["ContentSid"] = t.WhatsAppContentSid.Trim(), ["ContentVariables"] = System.Text.Json.JsonSerializer.Serialize(templateVars) }
+                    : new Dictionary<string, string> { ["To"] = to, ["From"] = from, ["Body"] = body }),
             };
             req.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.ASCII.GetBytes($"{t.AccountSid}:{t.AuthToken}")));
             using var resp = await http.CreateClient("twilio").SendAsync(req, ct);
             var text = await resp.Content.ReadAsStringAsync(ct);
             if (resp.IsSuccessStatusCode) return $"{label} sent to {to.Replace("whatsapp:", "")}";
             var msg = System.Text.Json.Nodes.JsonNode.Parse(text)?["message"]?.ToString() ?? text;
+            if (label == "WhatsApp" && msg.Contains("ContentSid", StringComparison.OrdinalIgnoreCase))
+                msg = "WhatsApp needs an approved template. Set TWILIO_WHATSAPP_CONTENT_SID on the server.";
             return $"{label} failed: {Short(msg)}";
         }
         catch (Exception ex)

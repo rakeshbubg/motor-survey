@@ -15,6 +15,8 @@ public sealed class Company
     public string FooterEn { get; set; } = "";
     public string FooterAr { get; set; } = "";
     public bool FooterShowClaim { get; set; } = true;
+    /// <summary>Pop-up in the survey when a photo is taken further than this from the first photo (metres).</summary>
+    public double PhotoDistanceM { get; set; } = 3;
     public string LicenseKey { get; set; } = "";
     public DateOnly LicenseIssued { get; set; }
     public DateOnly LicenseExpires { get; set; }

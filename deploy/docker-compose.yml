@@ -24,6 +24,8 @@ services:
       Messaging__Twilio__AuthToken: ${TWILIO_TOKEN:-}
       Messaging__Twilio__SmsFrom: ${TWILIO_SMS_FROM:-}
       Messaging__Twilio__WhatsAppFrom: ${TWILIO_WHATSAPP_FROM:-}
+      Messaging__Twilio__WhatsAppContentSid: ${TWILIO_WHATSAPP_CONTENT_SID:-}
+      Messaging__Twilio__WhatsAppContentVars: ${TWILIO_WHATSAPP_CONTENT_VARS:-1=name;2=link}
       Ai__Gemini__ApiKey: ${GEMINI_API_KEY:-}
       Ai__Gemini__Model: ${GEMINI_MODEL:-gemini-3.5-flash}
     volumes: [ "./data:/data" ]

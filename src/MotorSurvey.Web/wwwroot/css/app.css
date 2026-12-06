@@ -227,3 +227,6 @@ body.staff .who .co-logo{height:30px;max-width:90px}
 .far-ic{width:52px;height:52px;border-radius:50%;margin:0 auto;display:grid;place-items:center;background:#ffe600;color:#111;font-weight:800;font-size:28px;border:2px solid #111}
 .btn.wa,button.wa{background:#25d366;border-color:#1da851;color:#fff;font-weight:700}
 .btn.wa:hover,button.wa:hover{background:#1ebe5a}
+
+.brand-logo.lockup{height:74px;width:auto}
+@media(max-width:640px){.brand-logo.lockup{height:62px}}

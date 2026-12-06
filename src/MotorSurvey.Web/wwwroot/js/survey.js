@@ -552,9 +552,20 @@
         <p class="count" aria-live="polite" id="closeIn">${esc(t('closesIn', { t: mmss(closes - Date.now()) }))}</p>
         ${langPick()}
         <div class="row" style="margin:10px 0 6px;flex-wrap:wrap"><a class="btn y" data-rep="dl" href="${reportUrl(true)}">${esc(t('downloadSigned'))}</a><a class="btn" data-rep="view" href="${reportUrl(false)}" target="_blank" rel="noopener">${esc(t('viewReport'))}</a></div>
+        ${d.shareEn ? `<div class="row" style="margin:4px 0 6px;flex-wrap:wrap"><a class="btn wa" id="waSave" target="_blank" rel="noopener" href="${esc('https://wa.me/' + String(d.mobile || '').replace(/[^0-9]/g, '') + '?text=' + encodeURIComponent(L().waMsg.split('{claim}').join(D.claimNo).split('{en}').join(d.shareEn).split('{ar}').join(d.shareAr)))}">${esc(t('waSave'))}</a>
+          ${navigator.share ? `<button class="btn" id="shPdf" type="button">${esc(t('sharePdf'))}</button>` : ''}</div><p class="note">${esc(t('waNote'))}</p>` : ''}
         <p class="note">${esc(d.emailTo ? t('emailedTo', { email: d.emailTo }) : t('noEmail'))}</p></div>
       <p class="note" dir="ltr" style="overflow-wrap:anywhere">SHA-256 ${esc((d.reportHash || '').slice(0, 32))}…</p></div>`;
     bindLangPick();
+    $('#shPdf')?.addEventListener('click', async e => {
+      const b = e.currentTarget; b.disabled = true;
+      try {
+        const r = await fetch(reportUrl(true)); const blob = await r.blob();
+        const file = new File([blob], `survey-report-${D.claimNo}${lang === 'ar' ? '-ar' : ''}.pdf`, { type: blob.type || 'application/pdf' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: D.claimNo });
+        else await navigator.share({ title: D.claimNo, url: lang === 'ar' ? d.shareAr : d.shareEn });
+      } catch { } finally { b.disabled = false; }
+    });
     doneTimer = setInterval(() => {
       const left = closes - Date.now();
       if (left <= 0) { clearInterval(doneTimer); return renderDone(); }

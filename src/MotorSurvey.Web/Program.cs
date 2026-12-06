@@ -259,11 +259,14 @@ s.MapGet("", async (string token, ClaimService svc, IOptions<SurveyOptions> o, C
 });
 // after signing: what the "save your PDF" page needs (the link closes 15 minutes after signing)
 static string MaskMail(string? e) { if (string.IsNullOrWhiteSpace(e)) return ""; var at = e.IndexOf('@'); return at <= 1 ? e : e[0] + new string('•', Math.Min(5, at - 1)) + e[at..]; }
+string ShareReportUrl(Claim c, string lang) =>
+    $"{(app.Services.GetRequiredService<IOptions<SurveyOptions>>().Value.PublicBaseUrl ?? "").TrimEnd('/')}/r/{app.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("report-share").ToTimeLimitedDataProtector().Protect(c.ClaimNo, TimeSpan.FromDays(30))}?lang={lang}";
 object DoneView(Claim c) => new
 {
     c.ClaimNo, c.CustomerName, c.Status, c.Language, company = new { name = c.CompanyName, nameAr = c.CompanyNameAr, logo = $"/api/brand/{c.CompanyId}/logo" },
     done = new { c.ClaimNo, c.Status, c.ReportHash, filed = c.Status == ClaimStatus.Filed, disputed = c.Dispute != null,
-                 closesAt = ClaimService.ClosesAt(c), emailTo = MaskMail(c.Email), emailNote = c.CustomerNotice },
+                 closesAt = ClaimService.ClosesAt(c), emailTo = MaskMail(c.Email), emailNote = c.CustomerNotice,
+                 mobile = c.Mobile, shareEn = c.SignaturePath != null ? ShareReportUrl(c, "en") : null, shareAr = c.SignaturePath != null ? ShareReportUrl(c, "ar") : null },
 };
 s.MapPost("/consent", async (string token, ConsentRequest req, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) => Results.Ok(ClientView(await svc.ConsentAsync(token, req, ct), o.Value)));
 s.MapPost("/photos", async (string token, HttpRequest http, ClaimService svc, CancellationToken ct) =>

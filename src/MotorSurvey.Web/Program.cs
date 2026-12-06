@@ -303,6 +303,19 @@ s.MapGet("/report", async (string token, bool? download, string? lang, ClaimServ
     return Results.Content(await reports.HtmlAsync(c, forCustomer: true, lang: l, forPdf: false, ct), "text/html; charset=utf-8");
 });
 
+// ---------- shareable customer report link (sent on WhatsApp by staff); valid 30 days ----------
+app.MapGet("/r/{token}", async (string token, string? lang, IDataProtectionProvider dp, IClaimStore store, ReportBuilder reports, CancellationToken ct) =>
+{
+    string claimNo;
+    try { claimNo = dp.CreateProtector("report-share").ToTimeLimitedDataProtector().Unprotect(token); }
+    catch { return Results.Content("<p style=\"font-family:Arial;padding:24px\">This report link has expired. Please contact your insurance company for a new one.</p>", "text/html; charset=utf-8", statusCode: 410); }
+    var c = (await store.ListAsync(ct)).FirstOrDefault(x => x.ClaimNo == claimNo && x.SignaturePath != null);
+    if (c is null) return Results.NotFound();
+    var l = lang is "ar" or "en" ? lang : c.Language;
+    var (bytes, isPdf) = await reports.PdfOrHtmlAsync(c, forCustomer: true, lang: l, ct);
+    return Results.File(bytes, isPdf ? "application/pdf" : "text/html; charset=utf-8", $"survey-report-{c.ClaimNo}{(l == "ar" ? "-ar" : "")}{(isPdf ? ".pdf" : ".html")}");
+}).RequireRateLimiting("survey");
+
 // ---------- staff: claims desk + UW (session token in header X-Staff-Key or ?k=) ----------
 var staff = app.MapGroup("/api/staff").AddEndpointFilter(async (ctx, next) =>
 {
@@ -419,6 +432,17 @@ staff.MapPut("/branding", (BrandingSave r, HttpContext h, CompanyStore cs) => Re
 staff.MapPost("/branding/logo", async (HttpRequest http, HttpContext h, CompanyStore cs, CancellationToken ct) => Results.Ok(BrandingInfo(await SaveLogo(MyCompany(h, cs), http, cs, ct)))).DisableAntiforgery();
 staff.MapDelete("/branding/logo", (HttpContext h, CompanyStore cs) => { var c = MyCompany(h, cs); c.HasLogo = false; cs.Upsert(c); return Results.Ok(BrandingInfo(c)); });
 staff.MapGet("/branding/preview", (string? lang, HttpContext h, CompanyStore cs, IClaimStore store, ReportBuilder reports, CancellationToken ct) => BrandingPreview(MyCompany(h, cs).Id, lang, store, reports, ct));
+staff.MapPost("/claims/{no}/share-report", async (string no, HttpContext h, HttpRequest http, ClaimService svc, IDataProtectionProvider dp, IOptions<SurveyOptions> o, CancellationToken ct) =>
+{
+    var c = await svc.RequiredFor(no, Me(h), ct);
+    if (c.SignaturePath is null) throw new AppError(400, "The customer has not signed the survey yet.");
+    var token = dp.CreateProtector("report-share").ToTimeLimitedDataProtector().Protect(c.ClaimNo, TimeSpan.FromDays(30));
+    var b = (string.IsNullOrWhiteSpace(o.Value.PublicBaseUrl) ? BaseUrl(http) : o.Value.PublicBaseUrl).TrimEnd('/');
+    var en = $"{b}/r/{token}?lang=en"; var ar = $"{b}/r/{token}?lang=ar";
+    var msg = $"Dear {c.CustomerName}, your signed vehicle survey report for claim {c.ClaimNo} is ready.\nEnglish PDF: {en}\nArabic PDF: {ar}\n" +
+              $"عزيزي العميل، تقرير معاينة المركبة الموقّع للمطالبة {c.ClaimNo} جاهز (الرابط أعلاه).\n— {c.CompanyName}";
+    return Results.Ok(new { mobile = c.Mobile, message = msg, link = en, validDays = 30 });
+});
 staff.MapGet("/info", (HttpContext h, ErpRegistry erps, IDamageDetector det, IOptions<SurveyOptions> o, IOptions<MessagingOptions> m) =>
     Results.Ok(new { erp = Erp(h, erps).Name, ai = det.Name, aiReady = det.IsReady, o.Value.LinkValidHours, o.Value.ReviewConfidence,
         email = m.Value.Email.IsConfigured, sms = m.Value.Twilio.IsConfigured }));

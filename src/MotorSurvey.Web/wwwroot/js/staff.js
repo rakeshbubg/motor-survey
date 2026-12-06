@@ -180,6 +180,10 @@
     } catch (err) { $('#dErr').textContent = err.message; }
     b.disabled = false;
   };
+  // WhatsApp click-to-chat: opens WhatsApp (app or web) with the customer's number and the message typed in
+  const waLink = (mobile, text) => `https://wa.me/${String(mobile || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(text)}`;
+  const waBtn = (mobile, text, label) => mobile ? `<a class="btn wa" href="${esc(waLink(mobile, text))}" target="_blank" rel="noopener">${esc(label)}</a>` : '';
+
   function showLink(r) {
     const o = $('#linkOut'); o.classList.remove('hide');
     const d = r.claim.lastDelivery || '';
@@ -188,7 +192,8 @@
       <p class="pill ${ok ? 'g' : 'y'}" style="white-space:normal">${esc(d || 'Not sent')}</p>
       <div class="msg" dir="auto" style="margin-top:10px">${esc(r.message)}</div>
       <p class="note">${ok ? 'The customer opens the link on their phone; the photos and signed report appear under UW records.' : 'Copy the message and send it yourself, or set up Gmail / Twilio in appsettings.json.'}</p>
-      <div class="row"><button class="p" id="cpy">Copy message</button><a class="btn y" href="${esc(r.link)}" target="_blank" rel="noopener">Open link</a></div>`;
+      <div class="row">${waBtn(r.claim.mobile, r.message, 'Send on WhatsApp')}<button class="p" id="cpy">Copy message</button><a class="btn y" href="${esc(r.link)}" target="_blank" rel="noopener">Open link</a></div>
+      ${r.claim.mobile ? `<p class="note">“Send on WhatsApp” opens WhatsApp with ${esc(r.claim.mobile)} and the message ready — press send.</p>` : ''}`;
     $('#cpy').onclick = async () => { try { await navigator.clipboard.writeText(r.message); $('#cpy').textContent = 'Copied'; } catch { $('#cpy').textContent = 'Select and copy the text'; } };
     o.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
@@ -250,6 +255,7 @@
     let r; try { r = await api('/claims/' + encodeURIComponent(no)); } catch (e) { D.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
     const c = r.summary, v = r.vehicle;
     const btns = [
+      r.signatureUrl ? '<button class="wa" id="waRep">Send report on WhatsApp</button>' : '',
       r.reportUrl ? `<a class="btn p" href="${esc(r.reportUrl)}" target="_blank" rel="noopener">Open report</a><a class="btn" href="${esc(r.reportUrl)}&download=true">Download PDF</a><a class="btn" href="${esc(r.reportUrl)}&lang=ar&download=true">Arabic PDF</a>` : '',
       c.status === 'Filed' && c.flagged && !c.reviewed ? '<button class="y" id="rev">Mark reviewed</button>' : '',
       c.status === 'ErpFailed' ? '<button class="y" id="retry">Retry ERP upload</button>' : '',
@@ -272,6 +278,15 @@
       ${r.signatureUrl ? `<div class="card"><h3>Signature</h3><img src="${esc(r.signatureUrl)}" alt="Client signature" style="max-width:300px;width:100%;background:#fff;border-radius:8px"><p class="note" style="overflow-wrap:anywhere">Signed ${fmt(r.signedAt)} · SHA-256 ${esc(r.reportHash)}</p></div>` : ''}</div>`;
     $('#rev')?.addEventListener('click', async () => { await api(`/claims/${encodeURIComponent(no)}/review`, { method: 'POST', body: JSON.stringify({ note: null }) }); openDetail(no); loadClaims(); });
     $('#retry')?.addEventListener('click', async e => { e.target.disabled = true; try { await api(`/claims/${encodeURIComponent(no)}/retry-erp`, { method: 'POST' }); } catch (err) { alert(err.message); } openDetail(no); loadClaims(); });
+    $('#waRep')?.addEventListener('click', async () => {
+      const w = window.open('', '_blank');   // open now so the browser doesn't block it
+      try {
+        const x = await api(`/claims/${encodeURIComponent(no)}/share-report`, { method: 'POST' });
+        if (!x.mobile) { w?.close(); return alert('No mobile number on this policy.'); }
+        const url = waLink(x.mobile, x.message);
+        if (w) w.location = url; else location.href = url;
+      } catch (e) { w?.close(); alert(e.message); }
+    });
     $('#resend')?.addEventListener('click', async () => { const x = await api(`/claims/${encodeURIComponent(no)}/resend`, { method: 'POST' }); location.hash = 'desk'; showLink(x); loadDesk(); });
     $('#pay')?.addEventListener('click', async () => { const p = $('#payload'); if (p.classList.contains('hide')) p.textContent = JSON.stringify(await api(`/claims/${encodeURIComponent(no)}/payload`), null, 2); p.classList.toggle('hide'); });
     if (innerWidth < 760) D.scrollIntoView({ behavior: 'smooth' });

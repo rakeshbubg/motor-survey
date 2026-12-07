@@ -16,7 +16,9 @@ public sealed class Company
     public string FooterAr { get; set; } = "";
     public bool FooterShowClaim { get; set; } = true;
     /// <summary>Pop-up in the survey when a photo is taken further than this from the first photo (metres).</summary>
-    public double PhotoDistanceM { get; set; } = 3;
+    public double PhotoDistanceM { get; set; } = 5;
+    /// <summary>True once an admin has saved the distance (older records with the old 3 m default move to 5 m).</summary>
+    public bool DistanceChosen { get; set; }
     public string LicenseKey { get; set; } = "";
     public DateOnly LicenseIssued { get; set; }
     public DateOnly LicenseExpires { get; set; }
@@ -46,7 +48,12 @@ public sealed class CompanyStore(string dataDir)
 
     public List<Company> All() { lock (_gate) return Load(); }
     public Company? Get(string? id) => string.IsNullOrEmpty(id) ? null : All().FirstOrDefault(c => c.Id == id);
-    private List<Company> Load() => File.Exists(_file) ? JsonSerializer.Deserialize<List<Company>>(File.ReadAllText(_file)) ?? [] : [];
+    private List<Company> Load()
+    {
+        var list = File.Exists(_file) ? JsonSerializer.Deserialize<List<Company>>(File.ReadAllText(_file)) ?? [] : [];
+        foreach (var c in list) if (!c.DistanceChosen && c.PhotoDistanceM == 3) c.PhotoDistanceM = 5;
+        return list;
+    }
 
     public void Upsert(Company c)
     {

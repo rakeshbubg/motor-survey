@@ -55,8 +55,8 @@
         <label class="f">Footer · English (up to 3 lines; empty = company name)<textarea name="en" rows="3" maxlength="400" placeholder="${esc(b.defaultEn)}">${esc(b.footerEn)}</textarea></label>
         <label class="f">Footer · Arabic (English is used if empty)<textarea name="ar" rows="3" dir="rtl" maxlength="400" placeholder="${esc(b.defaultAr)}">${esc(b.footerAr)}</textarea></label>
         <label class="check"><input type="checkbox" name="cn" ${b.showClaim !== false ? 'checked' : ''}><span>Show the claim number on the right of the footer</span></label>
-        <label class="f" style="margin:0">Photo distance warning (metres)<input type="number" name="dist" min="1" max="1000" step="0.5" value="${esc(b.distanceM ?? 3)}" style="max-width:160px">
-            <span class="note">The customer sees a pop-up when a photo is taken further than this from their first photo. 3 m ≈ 10 ft.</span></label>
+        <label class="f" style="margin:0">Photo distance warning (metres)<input type="number" name="dist" min="1" max="1000" step="0.5" value="${esc(b.distanceM ?? 5)}" style="max-width:160px">
+            <span class="note">The customer sees a pop-up when a photo is taken further than this from their first photo (phone GPS error is allowed for). 5 m ≈ 16 ft.</span></label>
         <p class="err" role="alert"></p>
         <div class="row" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
           <div class="row" style="gap:8px"><a class="btn sm" href="${pv('en')}" target="_blank" rel="noopener">Preview (English)</a><a class="btn sm" href="${pv('ar')}" target="_blank" rel="noopener">Preview (Arabic)</a></div>

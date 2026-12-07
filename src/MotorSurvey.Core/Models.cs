@@ -102,6 +102,10 @@ public sealed class Photo
     public double? FromFirstM { get; set; }
     /// <summary>The customer saw the "away from the car" pop-up and chose to continue.</summary>
     public bool FarWarned { get; set; }
+    /// <summary>Phone GPS error allowance (metres) for the distance check: both readings' accuracy added, capped at 20 m.</summary>
+    public double? GpsSlackM { get; set; }
+    /// <summary>True when this photo is clearly further than the limit from photo 1, after allowing for GPS error.</summary>
+    public bool IsFar(double limitM) => FromFirstM is { } d && d - (GpsSlackM ?? 0) > limitM;
 }
 
 public sealed class Finding

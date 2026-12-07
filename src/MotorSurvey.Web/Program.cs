@@ -53,8 +53,10 @@ var gemini = cfg.GetSection("Ai:Gemini").Get<GeminiOptions>() ?? new();
 if (!string.IsNullOrWhiteSpace(gemini.ApiKey))
 {
     builder.Services.AddHttpClient("gemini", c => c.Timeout = TimeSpan.FromSeconds(gemini.TimeoutSeconds + 10));
-    builder.Services.AddSingleton<IDamageDetector>(sp => new GeminiDamageDetector(
+    builder.Services.AddSingleton<GeminiDamageDetector>(sp => new GeminiDamageDetector(
         sp.GetRequiredService<IHttpClientFactory>().CreateClient("gemini"), gemini, sp.GetRequiredService<ILogger<GeminiDamageDetector>>()));
+    builder.Services.AddSingleton<IDamageDetector>(sp => sp.GetRequiredService<GeminiDamageDetector>());
+    builder.Services.AddSingleton<IPhotoChecker>(sp => sp.GetRequiredService<GeminiDamageDetector>());
 }
 else
 {
@@ -246,11 +248,11 @@ object ClientView(Claim c, SurveyOptions o) => new
 {
     c.ClaimNo, c.CustomerName, c.Status, c.ExpiresAt, c.Language, consent = c.ConsentAt != null,
     vehicle = new { c.Vehicle.Make, c.Vehicle.Model, c.Vehicle.Year, c.Vehicle.Colour, c.Vehicle.PlateNo, c.Vehicle.Vin, c.Vehicle.Odometer },
-    slots = Slots.All, photos = c.Photos.Select(p => new { p.Slot, p.ReceivedAt, p.Quality, gps = p.Location != null, lat = p.Location?.Lat, lng = p.Location?.Lng, p.Place }),
+    slots = Slots.All, photos = c.Photos.Select(p => new { p.Slot, p.ReceivedAt, p.Quality, gps = p.Location != null, lat = p.Location?.Lat, lng = p.Location?.Lng, acc = p.Location?.AccuracyM, p.Place }),
     map = ReportRenderer.Map(c.Photos.Where(p => p.Location != null).Select(p => p.Location!)) is { } m ? new { m.Embed, m.Link, spread = Math.Round(m.SpreadM) } : null,
     c.AiStatus, c.AiMessage, c.Flagged, c.Findings, c.Checks, o.AllowFileFallback, o.AllowGallery, o.RequireGps, o.MaxPhotoMb,
     company = new { name = c.CompanyName, nameAr = c.CompanyNameAr, logo = $"/api/brand/{c.CompanyId}/logo" },
-    distanceLimitM = app.Services.GetRequiredService<CompanyStore>().Get(c.CompanyId)?.PhotoDistanceM ?? 3,
+    distanceLimitM = app.Services.GetRequiredService<CompanyStore>().Get(c.CompanyId)?.PhotoDistanceM ?? 5,
 };
 s.MapGet("", async (string token, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) =>
 {
@@ -269,6 +271,20 @@ object DoneView(Claim c) => new
                  mobile = c.Mobile, shareEn = c.SignaturePath != null ? ShareReportUrl(c, "en") : null, shareAr = c.SignaturePath != null ? ShareReportUrl(c, "ar") : null },
 };
 s.MapPost("/consent", async (string token, ConsentRequest req, ClaimService svc, IOptions<SurveyOptions> o, CancellationToken ct) => Results.Ok(ClientView(await svc.ConsentAsync(token, req, ct), o.Value)));
+// quick AI check of one photo before the customer accepts it (right side? clear enough?)
+s.MapPost("/check-photo", async (string token, HttpRequest http, ClaimService svc, IServiceProvider sp, CancellationToken ct) =>
+{
+    await svc.OpenAsync(token, ct);
+    var checker = sp.GetService<IPhotoChecker>();
+    var form = await http.ReadFormAsync(ct);
+    var slot = Slots.Find(form["slot"].ToString() ?? "");
+    var f = form.Files.GetFile("photo");
+    if (checker is null || slot is null || f is null || f.Length > 2_000_000) return Results.Ok(new { skipped = true });
+    using var ms = new MemoryStream(); await f.CopyToAsync(ms, ct);
+    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct); cts.CancelAfter(TimeSpan.FromSeconds(12));
+    PhotoCheck? r = null; try { r = await checker.CheckAsync(ms.ToArray(), slot, cts.Token); } catch { }
+    return r is null ? Results.Ok(new { skipped = true }) : Results.Ok(r);
+}).DisableAntiforgery();
 s.MapPost("/photos", async (string token, HttpRequest http, ClaimService svc, CancellationToken ct) =>
 {
     var form = await http.ReadFormAsync(ct);
@@ -410,7 +426,7 @@ object BrandingInfo(Company c) => new { c.Id, c.Name, logo = c.HasLogo ? $"/api/
 Company SaveBranding(Company c, BrandingSave r, CompanyStore cs)
 {
     c.FooterEn = CleanFooter(r.FooterEn, "English"); c.FooterAr = CleanFooter(r.FooterAr, "Arabic"); c.FooterShowClaim = r.ShowClaim ?? true;
-    if (r.DistanceM is { } dm) c.PhotoDistanceM = dm is >= 1 and <= 1000 ? Math.Round(dm, 1) : throw new AppError(400, "Photo distance: enter 1 to 1000 metres.");
+    if (r.DistanceM is { } dm) { c.DistanceChosen = true; c.PhotoDistanceM = dm is >= 1 and <= 1000 ? Math.Round(dm, 1) : throw new AppError(400, "Photo distance: enter 1 to 1000 metres."); }
     cs.Upsert(c); return c;
 }
 async Task<Company> SaveLogo(Company c, HttpRequest http, CompanyStore cs, CancellationToken ct)
@@ -447,7 +463,7 @@ staff.MapPost("/claims/{no}/share-report", async (string no, HttpContext h, Http
     return Results.Ok(new { mobile = c.Mobile, message = msg, link = en, validDays = 30 });
 });
 staff.MapGet("/info", (HttpContext h, ErpRegistry erps, IDamageDetector det, IOptions<SurveyOptions> o, IOptions<MessagingOptions> m) =>
-    Results.Ok(new { erp = Erp(h, erps).Name, ai = det.Name, aiReady = det.IsReady, o.Value.LinkValidHours, o.Value.ReviewConfidence,
+    Results.Ok(new { erp = Erp(h, erps).Name, ai = det.Name, aiReady = det.IsReady, o.Value.LinkValidHours, linkValidMinutes = (int)o.Value.LinkValid.TotalMinutes, o.Value.FinishMinutes, o.Value.ReviewConfidence,
         email = m.Value.Email.IsConfigured, sms = m.Value.Twilio.IsConfigured }));
 staff.MapGet("/policies", async (HttpContext h, ErpRegistry erps, CancellationToken ct) => Results.Ok(await Erp(h, erps).GetPoliciesAsync(ct)));
 staff.MapPost("/claims", async (NewClaimRequest req, HttpRequest http, ClaimService svc, CancellationToken ct) =>

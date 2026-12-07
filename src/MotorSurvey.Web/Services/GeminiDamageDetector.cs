@@ -27,8 +27,64 @@ public sealed class GeminiOptions
 /// Damage check with Google Gemini (vision). One request per survey with all photos.
 /// Free tier: Google may use the content to improve its products — use test cars for demos, the paid tier or your own model for real customers.
 /// </summary>
-public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector, IImageComparer
+/// <summary>Quick check of ONE photo while the customer is still taking it.</summary>
+public sealed record PhotoCheck(bool Ok, string View, bool RightView, bool Clear, List<string> Problems, bool DamageSeen, string Advice, string AdviceAr);
+public interface IPhotoChecker { Task<PhotoCheck?> CheckAsync(byte[] jpeg, Slots.Slot slot, CancellationToken ct); }
+
+public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogger<GeminiDamageDetector> log) : IBatchDamageDetector, IImageComparer, IPhotoChecker
 {
+    private static readonly Dictionary<string, string> SlotWhat = new()
+    {
+        ["front"] = "the FRONT of the car, straight on: whole front bumper, grille, both headlights and bonnet edge",
+        ["fr"] = "the FRONT-RIGHT CORNER at about 45°: front bumper and the whole right front wing/wheel",
+        ["right"] = "the whole RIGHT SIDE from front wheel to rear wheel (driver side in Kuwait is the LEFT; right = passenger side)",
+        ["rr"] = "the REAR-RIGHT CORNER at about 45°: rear bumper and right rear wing/wheel",
+        ["rear"] = "the REAR of the car, straight on: whole rear bumper, both tail lights, boot/tailgate and number plate",
+        ["rl"] = "the REAR-LEFT CORNER at about 45°: rear bumper and left rear wing/wheel",
+        ["left"] = "the whole LEFT SIDE from front wheel to rear wheel (driver side in Kuwait)",
+        ["fl"] = "the FRONT-LEFT CORNER at about 45°: front bumper and the whole left front wing/wheel",
+        ["top"] = "the ROOF seen from above or a high angle",
+        ["plate"] = "the NUMBER PLATE or the VIN/chassis number, readable",
+        ["odo"] = "the ODOMETER / dashboard with the kilometre reading readable",
+    };
+
+    public async Task<PhotoCheck?> CheckAsync(byte[] jpeg, Slots.Slot slot, CancellationToken ct)
+    {
+        var want = SlotWhat.TryGetValue(slot.Key, out var w) ? w : "a CLOSE-UP of a damaged area of the car (about 30-60 cm away), sharp enough to see scratches";
+        var prompt = $$"""
+You check ONE photo taken by a customer for a motor insurance survey, BEFORE it is accepted. Be strict but fair.
+The dark band at the bottom with date/time/GPS is added by the app; ignore it.
+The customer was asked for: {{want}}.
+Answer:
+- "view": what the photo actually shows, one of: front, front-right corner, right side, rear-right corner, rear, rear-left corner, left side, front-left corner, roof, number plate, VIN, odometer, close-up, interior, not a car, unclear.
+  Left/right are as seen by a person SITTING IN the car facing forward. The photo may be rotated 90°: judge the car itself.
+- "right_view": true if it reasonably matches what was asked (corners may show some of the side; a close-up only needs to show a car panel).
+- "clear": false if glare, haze, strong reflection, blur, too dark, overexposed, too close/cut off, or the asked part is hidden, so small scratches could NOT be seen.
+- "problems": short English words from: glare, haze, blurry, too dark, too bright, too close, cut off, rotated, wrong part, no car, screen photo.
+- "damage_seen": true if you can see any damage, even a fine scratch, scuff, chip or small dent.
+- "advice": ONE short instruction for the customer (max 20 words), e.g. "Stand at the LEFT side of the car, about 3 m away, and fit the whole side in the photo." "" if ok.
+- "advice_ar": the same instruction in simple Arabic.
+Reply only JSON: {"view":"","right_view":true,"clear":true,"problems":[],"damage_seen":false,"advice":"","advice_ar":""}
+""";
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray { new JsonObject { ["role"] = "user", ["parts"] = new JsonArray {
+                new JsonObject { ["text"] = prompt },
+                new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(jpeg) } } } } },
+            ["generationConfig"] = new JsonObject { ["responseMimeType"] = "application/json", ["temperature"] = 0.0 },
+        };
+        try
+        {
+            var text = await CallOnceAsync(body.ToJsonString(), _vertex, ct);
+            var j = JsonNode.Parse(StripFence(text)) as JsonObject;
+            if (j is null) return null;
+            var probs = (j["problems"] as JsonArray)?.Select(x => Str(x).ToLowerInvariant()).Where(x => x.Length > 0).Distinct().ToList() ?? [];
+            var right = j["right_view"]?.GetValue<bool>() ?? true; var clear = j["clear"]?.GetValue<bool>() ?? true;
+            return new PhotoCheck(right && clear, Str(j["view"]), right, clear, probs, j["damage_seen"]?.GetValue<bool>() ?? false, Str(j["advice"]), Str(j["advice_ar"]));
+        }
+        catch (Exception ex) { log.LogWarning("Photo check skipped: {Msg}", ex.Message); return null; }
+    }
+
     private volatile bool _vertex = o.ForceVertex;   // learned on the first call in Auto mode
     public string Name => $"Gemini ({o.Model}{(_vertex ? ", Vertex AI" : "")})";
     public bool IsReady => !string.IsNullOrWhiteSpace(o.ApiKey);
@@ -181,7 +237,10 @@ For every photo:
 - List each visible exterior fault. "type" must be one of: "Scratch", "Minor dent", "Dent", "Other" (Other = cracked or broken lamp, glass crack, paint chip, bumper misalignment, tyre damage, missing part; say what in "note").
 - "part": the vehicle part, e.g. "Front bumper, left side", "Front-left door". Also "part_ar": the same in Arabic as used in Kuwait (e.g. "الصدام الأمامي، الجهة اليسرى"), and "note_ar": the note in Arabic ("" if no note).
 - "severity": "Low" (cosmetic, polish or touch-up), "Medium" (panel repair and paint), "High" (part replacement likely).
-- "confidence": 0 to 1. Only report what you can actually see; normal reflections, dirt and shadows are not damage.
+- "confidence": 0 to 1. Look closely at every panel, edge, corner, bumper, lamp and wheel: report EVERY fault you can see, however small
+  (fine or hairline scratches, scuffs, paint transfer, stone chips, small dents and creases, cracked lamp lenses, kerbed wheels). A small fault with confidence 0.5 is
+  still worth reporting. Normal reflections, dirt, water marks and shadows are not damage: if unsure whether a line is a scratch or a reflection, report it with
+  confidence below 0.6 and say "possible scratch or reflection" in "note".
 - "box": [x, y, w, h] around the damage as fractions (0-1) of the image width/height.
 - Read "plate", "vin" and "odometer" if they are visible, else "".
 - "issue": "" if fine. Otherwise a short reason: photo is of a screen or a printout, no vehicle visible, wrong position for its label, too dark or blurry to judge, or it looks like a different vehicle from the other photos.

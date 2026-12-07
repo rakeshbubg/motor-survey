@@ -51,7 +51,7 @@ public sealed class ClaimService(
     private void NewToken(Claim c)
     {
         c.Token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18)).Replace('+', '-').Replace('/', '_');
-        c.ExpiresAt = Now.AddHours(_o.LinkValidHours);
+        c.ExpiresAt = Now + _o.LinkValid;
     }
 
     private async Task<(string, string)> SendLinkAsync(Claim c, string baseUrl, CancellationToken ct)
@@ -102,6 +102,11 @@ public sealed class ClaimService(
         var c = await OpenAsync(token, ct);
         if (!req.Agree) throw new AppError(400, "Consent is required");
         if (_o.RequireGps && (req.Lat is null || req.Lng is null)) throw new AppError(400, "gps-required");
+        if (c.ConsentAt is null && _o.FinishMinutes > 0)   // started in time: give them time to finish the photos and sign
+        {
+            var finish = Now.AddMinutes(_o.FinishMinutes);
+            if (finish > c.ExpiresAt) c.ExpiresAt = finish;
+        }
         c.ConsentAt ??= Now;
         c.ConsentLocation = req.Lat is { } la && req.Lng is { } ln ? new GeoPoint(la, ln, req.Acc) : null;
         c.Language = req.Language == "ar" ? "ar" : "en";
@@ -142,7 +147,10 @@ public sealed class ClaimService(
         };
         photo.FarWarned = up.FarWarned;
         if (photo.Location is { } here && c.Photos.Where(x => x.Slot != slot.Key && x.Location != null).OrderBy(x => x.ReceivedAt).FirstOrDefault() is { Location: { } first })
+        {
             photo.FromFirstM = Math.Round(MetresBetween(first, here), 1);
+            photo.GpsSlackM = Math.Min(20, Math.Round((first.AccuracyM ?? 0) + (here.AccuracyM ?? 0), 1));
+        }
         c.Photos.RemoveAll(x => x.Slot == slot.Key);   // retake replaces the previous photo for that position
         c.Photos.Add(photo);
         if (c.Status == ClaimStatus.ReadyToSign) { c.Status = ClaimStatus.InSurvey; c.AiStatus = "pending"; c.Findings.Clear(); c.AiReview = null; }

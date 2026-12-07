@@ -20,6 +20,8 @@ services:
       Ubg__AdminPassword: ${UBG_ADMIN_PASSWORD:-}
       Ubg__AdminEmail: ${UBG_ADMIN_EMAIL:-}
       Survey__ComparePrevious: ${COMPARE_PREVIOUS:-false}
+      Survey__LinkValidMinutes: ${LINK_VALID_MINUTES:-20}
+      Survey__FinishMinutes: ${FINISH_MINUTES:-30}
       Messaging__Twilio__AccountSid: ${TWILIO_SID:-}
       Messaging__Twilio__AuthToken: ${TWILIO_TOKEN:-}
       Messaging__Twilio__SmsFrom: ${TWILIO_SMS_FROM:-}

@@ -255,9 +255,34 @@
     inp.click();
   }
 
+  // ---------- which way the phone is held (tilt sensor; works even with rotation lock on) ----------
+  let tilt = 0;            // degrees to turn the photo clockwise: 0, 90, -90 or 180
+  let tiltOn = false;
+  function onTilt(e) {
+    const b = e.beta, g = e.gamma; if (b == null || g == null) return;
+    if (Math.abs(g) > 55 && Math.abs(b) < 45) tilt = g > 0 ? 90 : -90;   // landscape: right side down -> turn clockwise
+    else if (b < -45) tilt = 180;                                       // upside down
+    else if (b > 35) tilt = 0;                                          // normal upright portrait
+  }
+  async function startTilt() {
+    if (tiltOn || !window.DeviceOrientationEvent) return;
+    try { if (typeof DeviceOrientationEvent.requestPermission === 'function' && (await DeviceOrientationEvent.requestPermission()) !== 'granted') return; } catch { return; }
+    addEventListener('deviceorientation', onTilt); tiltOn = true;
+  }
+  /** The page itself already turned (rotation lock off): the camera image is upright, no extra turn. */
+  const pageTurned = () => Math.abs((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) % 180 === 90;
+  function rotateCanvas(src, deg) {
+    deg = ((deg % 360) + 360) % 360; if (!deg) return src;
+    const c = document.createElement('canvas'), q = deg % 180 !== 0;
+    c.width = q ? src.height : src.width; c.height = q ? src.width : src.height;
+    const x = c.getContext('2d'); x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(src, -src.width / 2, -src.height / 2);
+    return c;
+  }
+
   // ---------- live camera ----------
   let stream = null;
   async function openCamera(slot) {
+    startTilt();
     if (!(await ensureLocation())) return;
     const live = window.isSecureContext && navigator.mediaDevices?.getUserMedia;
     if (!live) {
@@ -268,7 +293,7 @@
     ov.className = 'cam'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', slotName(slot));
     ov.innerHTML = `<video playsinline autoplay muted></video><div class="frame"></div>
       <div class="ctop"><b>${esc(slotName(slot))}</b><button class="sm" id="camX">${esc(t('camClose'))}</button></div>
-      <div class="cbot"><span class="qmsg">${esc(t('camHint'))}</span><button class="shutter" id="shot" aria-label="${esc(t('shutter'))}"></button></div>`;
+      <div class="cbot"><span class="qmsg">${esc((L().hints || {})[/^close/.test(slot.key) ? 'close' : slot.key] || t('camHint'))}</span><button class="shutter" id="shot" aria-label="${esc(t('shutter'))}"></button></div>`;
     document.body.appendChild(ov);
     const close = () => { stopStream(); ov.remove(); };
     ov.querySelector('#camX').onclick = close;
@@ -277,8 +302,9 @@
       const v = ov.querySelector('video'); v.srcObject = stream; await v.play().catch(() => { });
       ov.querySelector('#shot').onclick = () => {
         if (!v.videoWidth) return;
-        const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+        let c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
         c.getContext('2d').drawImage(v, 0, 0);
+        if (!pageTurned() && c.height > c.width) c = rotateCanvas(c, tilt);   // phone turned sideways with rotation lock on
         close(); review(slot, c, true, new Date());
       };
     } catch {
@@ -310,6 +336,10 @@
     const sharp = n ? m2 / n - (m / n) ** 2 : 0, issues = [];
     if (img.width < 640 || img.height < 480) issues.push('low resolution');
     if (mean < 45) issues.push('too dark'); if (mean > 220) issues.push('too bright'); if (sharp < 35) issues.push('blurry');
+    // glare / haze: a big washed-out bright area, or very low contrast across the photo
+    let hot = 0, v2 = 0; for (let i = 0; i < w * h; i++) { if (g[i] > 235) hot++; v2 += (g[i] - mean) ** 2; }
+    const contrast = Math.sqrt(v2 / (w * h));
+    if (!issues.includes('too bright') && (hot / (w * h) > .22 || (contrast < 28 && mean > 90))) issues.push('glare');
     return issues;
   }
   function toJpeg(img, max = 1600, q = .85, lines = null) {
@@ -361,6 +391,23 @@
     fit.forEach((ln, i) => { x.fillStyle = i === 0 ? '#FFE14D' : '#fff'; x.fillText(ln, padX, h - bh + padY + i * lh, maxW); });
   }
 
+  const VIEW_KEY = { 'front': 'front', 'front-right corner': 'fr', 'right side': 'right', 'rear-right corner': 'rr', 'rear': 'rear', 'rear-left corner': 'rl',
+    'left side': 'left', 'front-left corner': 'fl', 'roof': 'top', 'number plate': 'plate', 'vin': 'plate', 'odometer': 'odo' };
+  const viewName = v => { const k = VIEW_KEY[String(v || '').toLowerCase()]; const sl = k && (D.slots || []).find(x => x.key === k); return sl ? slotName(sl) : v; };
+  /** Ask the server's AI: is this the right side, and clear enough to see small damage? (skipped if no AI or slow) */
+  async function aiCheck(slot, blob) {
+    try {
+      const fd = new FormData(); fd.append('slot', slot.key); fd.append('photo', blob, 'p.jpg');
+      const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 14000);
+      const r = await fetch(`/api/survey/${encodeURIComponent(token)}/check-photo`, { method: 'POST', body: fd, signal: ac.signal });
+      clearTimeout(tm);
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
+  }
+  function toCanvas(img) {
+    if (img instanceof HTMLCanvasElement) return img;
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); return c;
+  }
   async function review(slot, img, live, at = new Date()) {
     const p = loc ? { ...loc } : null;
     const place = await placeName(p), issues = quality(img, slot), lines = stampLines(slot, at, p, place);
@@ -371,12 +418,23 @@
     document.body.appendChild(ov);
     const car = await carCheck(slot, img);
     if (!car.ok) issues.push('no car detected');
+    const qEl = ov.querySelector('.cbot .qmsg'); if (qEl) qEl.textContent = t('aiChecking');
+    const ai = await aiCheck(slot, blob);
+    if (ai && !ai.skipped) {
+      if (ai.rightView === false && !issues.includes('no car detected')) issues.push('wrong view');
+      else if (ai.clear === false) issues.push('unclear');
+    }
     if (issues.length) tries[slot.key] = (tries[slot.key] || 0) + 1;
     const blank = issues.includes('blank'), noCar = !car.ok && !blank, canOverride = !blank && (!issues.length || tries[slot.key] >= 2);
-    const qtxt = blank ? t('blank') : noCar ? t('noCar') : issues.length ? t('qMsg', { issues: issues.map(i => L().q[i] || i).join(lang === 'ar' ? '، ' : ', ') }) : '';
+    const advice = ai && !ai.skipped ? (lang === 'ar' ? ai.adviceAr : ai.advice) || '' : '';
+    let qtxt = blank ? t('blank') : noCar ? t('noCar') : issues.length ? t('qMsg', { issues: issues.map(i => L().q[i] || i).join(lang === 'ar' ? '، ' : ', ') }) : '';
+    if (issues.includes('wrong view') && ai.view) qtxt = t('wrongView', { seen: viewName(ai.view), want: slotName(slot) }) + ' ' + (advice || (L().hints || {})[slot.key] || '');
+    else if ((issues.includes('unclear') || issues.includes('glare')) && !blank) qtxt += ' ' + (advice || t('glareTip'));
     ov.querySelector('.cbot').innerHTML = `${qtxt ? `<span class="qmsg" role="alert">${esc(qtxt)}</span>` : ''}
+      <button id="rot" aria-label="${esc(t('rotateBtn'))}">⟳ ${esc(t('rotateBtn'))}</button>
       <button ${issues.length ? 'class="y"' : ''} id="rt">${esc(t('retakeBtn'))}</button>
       ${canOverride ? `<button ${issues.length ? '' : 'class="y"'} id="ok">${esc(issues.length ? t('useReview') : t('usePhoto'))}</button>` : ''}`;
+    ov.querySelector('#rot').onclick = () => { ov.remove(); URL.revokeObjectURL(url); review(slot, rotateCanvas(toCanvas(img), 90), live, at); };
     ov.querySelector('#rt').onclick = () => { ov.remove(); URL.revokeObjectURL(url); live ? openCamera(slot) : chooseSource(slot); };
     ov.querySelector('#ok')?.addEventListener('click', async () => {
       ov.remove(); tries[slot.key] = 0;
@@ -394,11 +452,12 @@
   }
   /** Resolves 'ok', 'far' (customer chose to continue) or 'retake'. */
   function farCheck(slot, g) {
-    const limit = +D.distanceLimitM || 3;
+    const limit = +D.distanceLimitM || 5;
     const first = (D.photos || []).filter(x => x.slot !== slot.key && x.lat != null && x.lng != null).sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt))[0];
     if (!g || !first) return Promise.resolve('ok');
     const m = metres({ lat: first.lat, lng: first.lng }, g);
-    if (m <= limit) return Promise.resolve('ok');
+    const slack = Math.min(20, (+first.acc || 0) + (+g.acc || 0));   // phone GPS error, both readings
+    if (m - slack <= limit) return Promise.resolve('ok');
     return new Promise(res => {
       const box = document.createElement('div');
       box.className = 'modal'; box.setAttribute('role', 'alertdialog'); box.setAttribute('aria-modal', 'true');
@@ -426,7 +485,7 @@
     if (farWarned) fd.append('farWarned', 'true');
     try {
       const p = await api('/photos', { method: 'POST', body: fd });
-      D.photos = D.photos.filter(x => x.slot !== p.slot).concat({ ...p, lat: g ? g.lat : null, lng: g ? g.lng : null });
+      D.photos = D.photos.filter(x => x.slot !== p.slot).concat({ ...p, lat: g ? g.lat : null, lng: g ? g.lng : null, acc: g ? g.acc : null });
       upState[slot.key] = 'ok';
     } catch (e) {
       if (e.status === 410 || e.status === 404) return fail(e);

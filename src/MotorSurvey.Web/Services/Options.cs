@@ -5,6 +5,11 @@ public sealed class SurveyOptions
     /// <summary>Public https address customers open, e.g. https://survey.ilaf.com.kw. Empty = taken from the request.</summary>
     public string PublicBaseUrl { get; set; } = "";
     public int LinkValidHours { get; set; } = 48;
+    /// <summary>Minutes the customer has to OPEN the link and start (consent). 0 = use LinkValidHours.</summary>
+    public int LinkValidMinutes { get; set; } = 20;
+    /// <summary>Once the customer has started, minutes they get to finish the photos and sign.</summary>
+    public int FinishMinutes { get; set; } = 30;
+    public TimeSpan LinkValid => LinkValidMinutes > 0 ? TimeSpan.FromMinutes(LinkValidMinutes) : TimeSpan.FromHours(LinkValidHours);
     /// <summary>Findings below this confidence are flagged for UW review (BR-12).</summary>
     public double ReviewConfidence { get; set; } = 0.70;
     /// <summary>Allow the phone's photo picker when the live camera is unavailable. Set false in production (BR-02).</summary>

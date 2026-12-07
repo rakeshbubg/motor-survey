@@ -46,7 +46,7 @@ public sealed class ReportRenderer(IFileStore files, MotorSurvey.Web.Licensing.C
         ["Damage items"] = "عناصر الضرر", ["Checks passed"] = "الفحوصات الناجحة",
         ["Photo checks"] = "فحوصات الصور", ["Check"] = "الفحص", ["Result"] = "النتيجة", ["Status"] = "الحالة", ["Pass"] = "ناجح", ["Review"] = "مراجعة",
         ["All photos taken"] = "التقاط جميع الصور", ["Taken live with the camera"] = "التُقطت مباشرة بالكاميرا", ["GPS on photos"] = "الموقع على الصور",
-        ["Photos taken in one place"] = "الصور في مكان واحد", ["within"] = "ضمن", ["up to"] = "حتى", ["Photo quality"] = "جودة الصور", ["{0} of {1}"] = "{0} من {1}", ["within {0} m"] = "ضمن {0} م", ["over {0} m"] = "على مسافة {0} م",
+        ["Photos taken in one place"] = "الصور في مكان واحد", ["within"] = "ضمن", ["{0} of {1} photos more than {2} away"] = "{0} من {1} صور على بعد أكثر من {2}", ["up to"] = "حتى", ["Photo quality"] = "جودة الصور", ["{0} of {1}"] = "{0} من {1}", ["within {0} m"] = "ضمن {0} م", ["over {0} m"] = "على مسافة {0} م",
         ["Survey location"] = "موقع المعاينة", ["Photos · as submitted by the customer"] = "الصور · كما أرسلها العميل", ["No damage"] = "لا يوجد ضرر", ["Damage #{0}"] = "ضرر رقم {0}",
         ["Signed by"] = "الموقّع", ["Date and time"] = "التاريخ والوقت", ["Scan the QR to check this report is genuine."] = "امسح رمز QR للتحقق من أن هذا التقرير أصلي.",
         ["Page {0} of {1}"] = "صفحة {0} من {1}", ["Page"] = "صفحة", ["Not signed yet"] = "لم يتم التوقيع بعد",
@@ -160,11 +160,11 @@ public sealed class ReportRenderer(IFileStore files, MotorSurvey.Web.Licensing.C
             (L("Taken live with the camera"), Lf("{0} of {1}", photos.Count(p => p.LiveCamera), photos.Count), photos.Count > 0 && photos.All(p => p.LiveCamera)),
             (L("GPS on photos"), Lf("{0} of {1}", gps, photos.Count), photos.Count > 0 && gps == photos.Count),
         };
-        var limitM = co?.PhotoDistanceM ?? 3;
+        var limitM = co?.PhotoDistanceM ?? 5;
         string Mft(double m) => ar ? $"{Math.Round(m)} م ({Math.Round(m * 3.28084)} قدم)" : $"{Math.Round(m)} m ({Math.Round(m * 3.28084)} ft)";
-        var far = photos.Where(p => p.FromFirstM > limitM).ToList();
+        var far = photos.Where(p => p.IsFar(limitM)).ToList();
         var maxFrom = photos.Max(p => p.FromFirstM) ?? 0;
-        if (gps >= 2) checks.Add((L("Photos taken in one place"), (far.Count == 0 ? L("within") + " " : L("up to") + " ") + Mft(Math.Max(1, maxFrom)), far.Count == 0));
+        if (gps >= 2) checks.Add((L("Photos taken in one place"), far.Count == 0 ? L("within") + " " + Mft(limitM) : Lf("{0} of {1} photos more than {2} away", far.Count, photos.Count, Mft(limitM)), far.Count == 0));
         var badQ = photos.Count(p => p.Quality != "ok" && !p.QualityOverride);
         checks.Add((L("Photo quality"), Lf("{0} of {1}", photos.Count - badQ, photos.Count), badQ == 0));
         var passed = checks.Count(x => x.Ok);
@@ -303,8 +303,12 @@ th{font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:#555;backg
         sb.Append("<div class=\"cols2\" style=\"break-inside:avoid\"><div>");
         sb.Append($"<h2>{L("Photo checks")}</h2><table><thead><tr><th>{L("Check")}</th><th>{L("Result")}</th><th>{L("Status")}</th></tr></thead><tbody>");
         foreach (var ch in checks) sb.Append($"<tr><td>{E(ch.Name)}</td><td>{E(ch.Result)}</td><td><span class=\"pill {(ch.Ok ? "p-pass" : "p-rev")}\">{L(ch.Ok ? "Pass" : "Review")}</span></td></tr>");
-        if (!forCustomer) foreach (var fp in far)
-            sb.Append($"<tr><td colspan=\"2\" class=\"small\">Photo {num[fp.Id]} ({E(fp.Label)}) was taken {Mft(fp.FromFirstM ?? 0)} from the first photo (limit {Mft(limitM)}).{(fp.FarWarned ? " The customer saw the warning and continued." : "")}</td><td><span class=\"pill p-rev\">Review</span></td></tr>");
+        if (!forCustomer && far.Count > 0)
+        {
+            var warned = far.Count(p => p.FarWarned);
+            sb.Append($"<tr><td colspan=\"2\" class=\"small\">Far from photo 1: {string.Join(", ", far.Select(p => $"#{num[p.Id]} {Math.Round(p.FromFirstM ?? 0)} m"))}." +
+                      $"{(warned > 0 ? $" Customer saw the warning on {warned} and continued." : "")} GPS error allowed.</td><td><span class=\"pill p-rev\">Review</span></td></tr>");
+        }
         if (!forCustomer) foreach (var ec in c.Checks) sb.Append($"<tr><td colspan=\"2\" class=\"small\">{E(ec.Text)}</td><td><span class=\"pill {(ec.Ok == false ? "p-rev" : "p-pass")}\">{(ec.Ok == false ? "Review" : "OK")}</span></td></tr>");
         sb.Append("</tbody></table></div><div>");
         sb.Append($"<h2>{L("Survey location")}</h2>");
@@ -329,7 +333,7 @@ th{font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:#555;backg
             var dn = findings.Select((f, i) => (f, i)).Where(x => x.f.PhotoId == p.Id).Select(x => "#" + (x.i + 1)).ToList();
             var status = dn.Count > 0 ? $"<span class=\"dmg\">{Lf("Damage #{0}", string.Join(", ", dn).TrimStart('#'))}</span>" : $"<span class=\"okd\">{L("No damage")}</span>";
             sb.Append($"<div class=\"ph\">{(src == "" ? "<img alt=\"\">" : $"<img src=\"{src}\" alt=\"{E(p.Label)}\">")}<div class=\"cap\"><div class=\"t\"><b>{num[p.Id]}. {E(SlotLabel(p, p.Label))}</b><span class=\"ltr mut\">{Hm(p.ReceivedAt)}</span></div>{status}" +
-                      $"{(forCustomer ? "" : $"{(p.FromFirstM > limitM ? $"<div class=\"dmg small\">⚠ {Mft(p.FromFirstM ?? 0)} from photo 1{(p.FarWarned ? " · warned" : "")}</div>" : "")}<div class=\"mut fp\">SHA-256 {E(p.Sha256.Length >= 12 ? p.Sha256[..12] : p.Sha256)}…</div>")}</div></div>");
+                      $"{(forCustomer ? "" : $"{(p.IsFar(limitM) ? $"<div class=\"dmg small\">⚠ {Mft(p.FromFirstM ?? 0)} from photo 1{(p.FarWarned ? " · warned" : "")}</div>" : "")}<div class=\"mut fp\">SHA-256 {E(p.Sha256.Length >= 12 ? p.Sha256[..12] : p.Sha256)}…</div>")}</div></div>");
         }
         sb.Append("</div>");
 

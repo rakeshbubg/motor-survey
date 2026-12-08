@@ -31,7 +31,7 @@
         <div class="menu hide" id="whoMenu" role="menu">
           <button type="button" role="menuitem" data-m="profile">My profile</button>
           <button type="button" role="menuitem" data-m="pw">Change password</button>
-          ${me.admin ? '<button type="button" role="menuitem" data-m="brand">Report branding</button>' : ''}
+          ${me.admin ? '<button type="button" role="menuitem" data-m="brand">Report branding</button><button type="button" role="menuitem" data-m="store">Storage folder</button>' : ''}
           <hr><button type="button" role="menuitem" data-m="out" class="danger-txt">Sign out</button>
         </div></div>`;
     const btn = $('#whoBtn'), menu = $('#whoMenu');
@@ -39,7 +39,7 @@
     btn.onclick = e => { e.stopPropagation(); const open = menu.classList.toggle('hide') === false; btn.setAttribute('aria-expanded', open); if (open) menu.querySelector('button').focus(); };
     document.addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) close(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
-    menu.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { close(); ({ profile: openProfile, brand: openBranding, pw: () => acct.changePassword(false), out: acct.signOut })[b.dataset.m](); });
+    menu.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { close(); ({ profile: openProfile, brand: openBranding, store: openStorage, pw: () => acct.changePassword(false), out: acct.signOut })[b.dataset.m](); });
   }
 
   async function openBranding() {
@@ -81,6 +81,27 @@
     };
     draw();
     host.addEventListener('keydown', e => { if (e.key === 'Escape') host.remove(); });
+  }
+  async function openStorage() {
+    let st; try { st = await api('/storage'); } catch (x) { return acct.popup("Can't open", x.message, 'error'); }
+    const host = document.createElement('div'); host.className = 'modal'; host.setAttribute('role', 'dialog'); host.setAttribute('aria-modal', 'true'); document.body.appendChild(host);
+    host.innerHTML = `<form class="card acct wide" novalidate><h3>Storage folder</h3>
+      <p class="note" style="margin-top:0">After the customer signs, all photos and the report are also saved in this folder, in a sub-folder named <b>mobile_civilID</b> (for example <code>96550012345_290010112345</code>).</p>
+      <label class="f">Folder path on the server<input type="text" name="folder" spellcheck="false" autocapitalize="none" placeholder="${esc(st.suggested)}" value="${esc(st.folder || '')}"></label>
+      <p class="note">On your AWS server, <code>/storage</code> is the folder <code>~/motor-survey/deploy/storage</code>. You can use sub-folders, e.g. <code>/storage/claims</code>. Leave empty to switch off.</p>
+      <p class="err" role="alert"></p>
+      <div class="row" style="justify-content:flex-end;gap:8px"><button type="button" data-x>Cancel</button><button class="p">Save</button></div></form>`;
+    const f = host.querySelector('form'), err = f.querySelector('.err');
+    f.querySelector('[data-x]').onclick = () => host.remove();
+    host.addEventListener('keydown', e => { if (e.key === 'Escape') host.remove(); });
+    f.folder.focus();
+    f.onsubmit = async e => {
+      e.preventDefault(); err.textContent = '';
+      const btn = f.querySelector('.p'); btn.disabled = true;
+      try { const r = await api('/storage', { method: 'PUT', body: JSON.stringify({ folder: f.folder.value }) }); host.remove();
+        acct.popup('Storage folder saved', r.folder ? `Signed claims will be saved in ${r.folder}/mobile_civilID` : 'Saving to a folder is switched off.'); }
+      catch (x) { err.textContent = x.message; btn.disabled = false; }
+    };
   }
   async function refreshMe() { try { showWho(await api('/me')); } catch { } }
 
@@ -257,6 +278,8 @@
     const btns = [
       r.signatureUrl ? '<button class="wa" id="waRep">Send report on WhatsApp</button>' : '',
       r.reportUrl ? `<a class="btn p" href="${esc(r.reportUrl)}" target="_blank" rel="noopener">Open report</a><a class="btn" href="${esc(r.reportUrl)}&download=true">Download PDF</a><a class="btn" href="${esc(r.reportUrl)}&lang=ar&download=true">Arabic PDF</a>` : '',
+      r.photos.length ? `<a class="btn" href="/api/staff/claims/${encodeURIComponent(no)}/zip?k=${encodeURIComponent(key())}">Download all (ZIP)</a>` : '',
+      r.signedAt ? '<button id="saveFolder">Save to folder</button>' : '',
       c.status === 'Filed' && c.flagged && !c.reviewed ? '<button class="y" id="rev">Mark reviewed</button>' : '',
       c.status === 'ErpFailed' ? '<button class="y" id="retry">Retry ERP upload</button>' : '',
       !['Filed', 'ErpFailed'].includes(c.status) ? '<button id="resend">New link</button>' : '',
@@ -264,6 +287,7 @@
     ].join('');
     D.innerHTML = `<div class="stack"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${esc(c.claimNo)}</h2><span class="note">${esc(c.policyNo)} · ${esc(c.customerName)} · handler ${esc(c.handler)}</span></div>${statusPill(c)}</div>
       <div class="row">${btns}</div><pre id="payload" class="hide"></pre>
+      ${r.exportNote ? `<p class="note" id="expNote">📁 ${esc(r.exportNote)}</p>` : '<p class="note hide" id="expNote"></p>'}
       ${c.erpError ? `<p class="err">ERP: ${esc(c.erpError)}</p>` : ''}${c.erpRef ? `<p class="note">ERP reference: ${esc(c.erpRef)} · filed ${fmt(c.filedAt)}</p>` : ''}
       ${r.dispute ? `<div class="banner-r"><b>Customer requested a manual review</b> · ${fmt(r.dispute.at)}<br>${esc(r.dispute.reasons.join('; ') || '—')}${r.dispute.note ? `<br><span style="white-space:pre-wrap">“${esc(r.dispute.note)}”</span>` : ''}${r.uwNotice ? `<br><span class="note">UW: ${esc(r.uwNotice)}</span>` : ''}${r.customerNotice ? `<br><span class="note">Customer: ${esc(r.customerNotice)}</span>` : ''}</div>` : (r.customerNotice ? `<p class="note">Customer email: ${esc(r.customerNotice)}</p>` : '')}
       ${r.aiMessage ? `<p class="pill r" style="white-space:normal">${esc(r.aiMessage)}</p>` : ''}
@@ -271,13 +295,19 @@
         <p style="margin:8px 0">${esc(r.aiReview.summary)}</p>${r.aiReview.reasons.length ? `<ul style="margin:0;padding-inline-start:18px">${r.aiReview.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
         <p class="note">Confidence ${Math.round(r.aiReview.confidence * 100)}% · AI suggestion only, the underwriter decides.</p></div>` : ''}
       ${locCard(r)}${cmpCard(r)}
-      <div class="card"><h3>Vehicle</h3><div class="kv">${[['Make', v.make], ['Model', v.model], ['Year', v.year], ['Colour', v.colour], ['Plate', v.plateNo], ['VIN', v.vin], ['Odometer', v.odometer || '—'], ['Incident', r.incidentDate || '—']].map(([k, x]) => `<div><span>${k}</span><b>${esc(x)}</b></div>`).join('')}</div></div>
+      <div class="card"><h3>Vehicle</h3><div class="kv">${[['Make', v.make], ['Model', v.model], ['Year', v.year], ['Colour', v.colour], ['Plate', v.plateNo], ['VIN', v.vin], ['Odometer', v.odometer || '—'], ['Incident', r.incidentDate || '—'], ['Civil ID (read by AI)', r.civilIdRead || r.civilId || 'not read yet'], ['Folder', r.folderName]].map(([k, x]) => `<div><span>${k}</span><b>${esc(x)}</b></div>`).join('')}</div></div>
       <div class="card"><h3>Findings (${r.findings.length})</h3>${r.findings.length ? `<table class="rs"><thead><tr><th>Fault</th><th>Part</th><th>Severity</th><th>Conf.</th><th>Photo</th></tr></thead><tbody>${r.findings.map(f => `<tr><td data-l="Fault">${esc(f.type)}</td><td data-l="Part">${esc(f.part)}</td><td data-l="Severity" class="sev-${esc(f.severity)}">${esc(f.severity)}</td><td data-l="Conf.">${Math.round(f.confidence * 100)}%${f.needsReview ? ' <span class="pill r">review</span>' : ''}</td><td data-l="Photo">${esc(f.photoLabel)}</td></tr>`).join('')}</tbody></table>` : `<p class="mut">${c.status === 'Filed' || c.status === 'ErpFailed' ? 'No automatic findings.' : 'Survey not finished yet.'}</p>`}</div>
       ${r.checks.length ? `<div class="card"><h3>Evidence checks</h3>${r.checks.map(x => `<div>${x.ok === true ? '✓' : x.ok === false ? '⚠' : '•'} ${esc(x.text)}</div>`).join('')}</div>` : ''}
-      <div class="card"><h3>Photos (${r.photos.length})</h3><div class="imgs">${r.photos.map(p => `<figure><a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.url)}" alt="${esc(p.label)}" loading="lazy"></a><figcaption><b>${esc(p.label)}</b><br>${fmt(p.receivedAt)}<br>${p.location ? `<a href="${esc(p.mapLink)}" target="_blank" rel="noopener">${esc(p.location.lat.toFixed(5) + ', ' + p.location.lng.toFixed(5))}</a>` : 'No GPS'}${p.liveCamera ? '' : ' · not live'}${p.place ? `<br>${esc(p.place)}` : ''}</figcaption></figure>`).join('') || '<p class="mut">No photos yet.</p>'}</div></div>
+      <div class="card"><h3>Photos (${r.photos.length})</h3><div class="imgs">${r.photos.map(p => `<figure><a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.url)}" alt="${esc(p.label)}" loading="lazy"></a><figcaption><b>${esc(p.label)}</b>${p.damagePct ? ` <span class="pill r">Damage ${p.damagePct}%</span>` : ''}<br>${fmt(p.receivedAt)}<br>${p.location ? `<a href="${esc(p.mapLink)}" target="_blank" rel="noopener">${esc(p.location.lat.toFixed(5) + ', ' + p.location.lng.toFixed(5))}</a>` : 'No GPS'}${p.liveCamera ? '' : ' · not live'}${p.place ? `<br>${esc(p.place)}` : ''}</figcaption></figure>`).join('') || '<p class="mut">No photos yet.</p>'}</div></div>
       ${r.signatureUrl ? `<div class="card"><h3>Signature</h3><img src="${esc(r.signatureUrl)}" alt="Client signature" style="max-width:300px;width:100%;background:#fff;border-radius:8px"><p class="note" style="overflow-wrap:anywhere">Signed ${fmt(r.signedAt)} · SHA-256 ${esc(r.reportHash)}</p></div>` : ''}</div>`;
     $('#rev')?.addEventListener('click', async () => { await api(`/claims/${encodeURIComponent(no)}/review`, { method: 'POST', body: JSON.stringify({ note: null }) }); openDetail(no); loadClaims(); });
     $('#retry')?.addEventListener('click', async e => { e.target.disabled = true; try { await api(`/claims/${encodeURIComponent(no)}/retry-erp`, { method: 'POST' }); } catch (err) { alert(err.message); } openDetail(no); loadClaims(); });
+    $('#saveFolder')?.addEventListener('click', async e => {
+      e.target.disabled = true; const n = $('#expNote');
+      try { const x = await api(`/claims/${encodeURIComponent(no)}/save-folder`, { method: 'POST' }); n.textContent = '📁 ' + x.exportNote; }
+      catch (err) { n.textContent = err.message; }
+      n.classList.remove('hide'); e.target.disabled = false;
+    });
     $('#waRep')?.addEventListener('click', async () => {
       const w = window.open('', '_blank');   // open now so the browser doesn't block it
       try {

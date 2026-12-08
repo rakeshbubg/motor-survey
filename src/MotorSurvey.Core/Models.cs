@@ -15,6 +15,12 @@ public sealed class Claim
     public string CustomerName { get; set; } = "";
     public string Mobile { get; set; } = "";
     public string Email { get; set; } = "";
+    /// <summary>Kuwait civil ID number: typed by staff at registration, or read by the AI from the civil ID photo.</summary>
+    public string? CivilId { get; set; }
+    public string? CivilIdRead { get; set; }
+    /// <summary>Server folder the photos and report were saved to (company storage folder), and what happened.</summary>
+    public string? ExportFolder { get; set; }
+    public string? ExportNote { get; set; }
     public VehicleInfo Vehicle { get; set; } = new();
     public DateOnly? IncidentDate { get; set; }
     public string Handler { get; set; } = "";
@@ -102,6 +108,8 @@ public sealed class Photo
     public double? FromFirstM { get; set; }
     /// <summary>The customer saw the "away from the car" pop-up and chose to continue.</summary>
     public bool FarWarned { get; set; }
+    /// <summary>AI estimate: how much of the vehicle seen in this photo is damaged, 0-100 (null = not checked).</summary>
+    public int? DamagePct { get; set; }
     /// <summary>Phone GPS error allowance (metres) for the distance check: both readings' accuracy added, capped at 20 m.</summary>
     public double? GpsSlackM { get; set; }
     /// <summary>True when this photo is clearly further than the limit from photo 1, after allowing for GPS error.</summary>
@@ -166,9 +174,12 @@ public static class Slots
         new("rr", "Rear-right corner", true), new("rear", "Rear", true), new("rl", "Rear-left corner", true),
         new("left", "Left side", true), new("fl", "Front-left corner", true),
         new("top", "Top view", true),
-        new("plate", "Number plate / VIN", true), new("odo", "Odometer", true),
+        new("plate", "Number plate", true), new("vin", "Chassis number (VIN)", true), new("odo", "Odometer", true),
+        new("civil", "Civil ID (front)", true), new("civilb", "Civil ID (back)", false),
         new("close1", "Damage close-up 1", true), new("close2", "Damage close-up 2", false), new("close3", "Damage close-up 3", false),
     ];
+    /// <summary>Document photos (not the car): no damage check, no car-shape check.</summary>
+    public static bool IsDocument(string key) => key is "civil" or "civilb";
     public static Slot? Find(string key) => All.FirstOrDefault(s => s.Key == key);
     public static int RequiredCount => All.Count(s => s.Required);
 }

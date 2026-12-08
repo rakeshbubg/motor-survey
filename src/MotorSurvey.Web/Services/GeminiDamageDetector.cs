@@ -44,7 +44,10 @@ public sealed class GeminiDamageDetector(HttpClient http, GeminiOptions o, ILogg
         ["left"] = "the whole LEFT SIDE from front wheel to rear wheel (driver side in Kuwait)",
         ["fl"] = "the FRONT-LEFT CORNER at about 45°: front bumper and the whole left front wing/wheel",
         ["top"] = "the ROOF seen from above or a high angle",
-        ["plate"] = "the NUMBER PLATE or the VIN/chassis number, readable",
+        ["plate"] = "the NUMBER PLATE, close and readable",
+        ["vin"] = "the CHASSIS NUMBER / VIN (17 characters, on the windscreen corner, door pillar sticker or engine bay), close and readable",
+        ["civil"] = "the FRONT of the customer's Kuwait CIVIL ID card, flat, whole card in the photo, all text readable",
+        ["civilb"] = "the BACK of the customer's Kuwait CIVIL ID card, flat, whole card in the photo, all text readable",
         ["odo"] = "the ODOMETER / dashboard with the kilometre reading readable",
     };
 
@@ -56,9 +59,10 @@ You check ONE photo taken by a customer for a motor insurance survey, BEFORE it 
 The dark band at the bottom with date/time/GPS is added by the app; ignore it.
 The customer was asked for: {{want}}.
 Answer:
-- "view": what the photo actually shows, one of: front, front-right corner, right side, rear-right corner, rear, rear-left corner, left side, front-left corner, roof, number plate, VIN, odometer, close-up, interior, not a car, unclear.
+- "view": what the photo actually shows, one of: front, front-right corner, right side, rear-right corner, rear, rear-left corner, left side, front-left corner, roof, number plate, VIN, odometer, civil id card, close-up, interior, not a car, unclear.
   Left/right are as seen by a person SITTING IN the car facing forward. The photo may be rotated 90°: judge the car itself.
 - "right_view": true if it reasonably matches what was asked (corners may show some of the side; a close-up only needs to show a car panel).
+  For a civil ID or VIN photo, right_view only needs the document / number to be the subject.
 - "clear": false if glare, haze, strong reflection, blur, too dark, overexposed, too close/cut off, or the asked part is hidden, so small scratches could NOT be seen.
 - "problems": short English words from: glare, haze, blurry, too dark, too bright, too close, cut off, rotated, wrong part, no car, screen photo.
 - "damage_seen": true if you can see any damage, even a fine scratch, scuff, chip or small dent.
@@ -126,7 +130,10 @@ Reply only JSON: {"view":"","right_view":true,"clear":true,"problems":[],"damage
                 return new DetectedDamage(type, Str(f["part"]) is { Length: > 0 } part ? part : photos[i].Slot.Label,
                     Math.Clamp(Float(f["confidence"]), 0, 1), B(0), B(1), B(2), B(3), Str(f["severity"]), Str(f["note"]), Null(Str(f["part_ar"])), Null(Str(f["note_ar"])));
             }).ToList();
-            results.Add(new DetectionResult(dmg, Null(Str(p["plate"])), Null(Str(p["vin"])), Null(Str(p["odometer"])), Null(Str(p["issue"]))));
+            int? pct = p["damage_pct"] is JsonNode dp ? Math.Clamp(Int(dp), 0, 100) : null;
+            if (Slots.IsDocument(photos[i].Slot.Key)) { dmg.Clear(); pct = null; }
+            results.Add(new DetectionResult(dmg, Null(Str(p["plate"])), Null(Str(p["vin"])), Null(Str(p["odometer"])), Null(Str(p["issue"])),
+                Null(new string(Str(p["civil_id"]).Where(char.IsDigit).ToArray())), pct));
         }
 
         AiReview? review = null;
@@ -243,6 +250,9 @@ For every photo:
   confidence below 0.6 and say "possible scratch or reflection" in "note".
 - "box": [x, y, w, h] around the damage as fractions (0-1) of the image width/height.
 - Read "plate", "vin" and "odometer" if they are visible, else "".
+- Photos labelled "Civil ID" show the customer's ID card, not the vehicle: no findings for them; read the 12-digit civil ID number into "civil_id" ("" if not readable).
+- "damage_pct": for every vehicle photo, your estimate (0-100) of how much of the vehicle body visible in that photo is damaged
+  (0 = no damage, 5 = a small scratch, 20 = one panel dented, 50+ = heavy damage). 0 for document photos.
 - "issue": "" if fine. Otherwise a short reason: photo is of a screen or a printout, no vehicle visible, wrong position for its label, too dark or blurry to judge, or it looks like a different vehicle from the other photos.
 Then write a "review" for the underwriter (the customer never sees it):
 - "recommendation": "Approve" if the photos are genuine, consistent with the insured vehicle and the damage is clear;
@@ -253,7 +263,7 @@ Then write a "review" for the underwriter (the customer never sees it):
 - "reasons": short bullet reasons for the recommendation. "confidence": 0 to 1.
 Do not estimate repair costs.
 Reply with only JSON:
-{"photos":[{"n":1,"findings":[{"type":"Scratch","part":"Front bumper, left side","severity":"Low","confidence":0.82,"box":[0.1,0.5,0.2,0.1],"note":"","part_ar":"الصدام الأمامي، الجهة اليسرى","note_ar":""}],"plate":"","vin":"","odometer":"","issue":""}],
+{"photos":[{"n":1,"findings":[{"type":"Scratch","part":"Front bumper, left side","severity":"Low","confidence":0.82,"box":[0.1,0.5,0.2,0.1],"note":"","part_ar":"الصدام الأمامي، الجهة اليسرى","note_ar":""}],"plate":"","vin":"","odometer":"","civil_id":"","damage_pct":5,"issue":""}],
  "review":{"recommendation":"Approve","summary":"","reasons":[""],"confidence":0.8} }
 """;
 

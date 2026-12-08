@@ -37,6 +37,7 @@ builder.Services.AddSingleton<ReportRenderer>();
 builder.Services.AddSingleton<AnalysisQueue>();
 builder.Services.AddHostedService<AnalysisWorker>();
 builder.Services.AddScoped<ClaimService>();
+builder.Services.AddSingleton<FolderExport>();
 
 // ---- ERP: chosen and configured in the staff console's "ERP connection" tab (Excel or Odoo) ----
 builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataDir, "keys"))).SetApplicationName("MotorSurvey");
@@ -350,6 +351,8 @@ var staff = app.MapGroup("/api/staff").AddEndpointFilter(async (ctx, next) =>
         return Results.Json(new { error = "license-expired" }, statusCode: 402);
     if (path.StartsWith("/api/staff/erp", StringComparison.OrdinalIgnoreCase) && !session.IsAdmin)
         return Results.Json(new { error = "Only your company admin can change the ERP connection." }, statusCode: 403);
+    if (path.StartsWith("/api/staff/storage", StringComparison.OrdinalIgnoreCase) && !session.IsAdmin && http.Request.Method != "GET")
+        return Results.Json(new { error = "Only your company admin can change the storage folder." }, statusCode: 403);
     if (path.StartsWith("/api/staff/branding", StringComparison.OrdinalIgnoreCase) && !session.IsAdmin)
         return Results.Json(new { error = "Only your company admin can change the report branding." }, statusCode: 403);
     return await next(ctx);
@@ -512,6 +515,44 @@ staff.MapGet("/claims/export", async (string? q, DateOnly? from, DateOnly? to, s
     var name = $"claims-{(co?.Name ?? "export").Replace(' ', '-')}-{DateTime.UtcNow.AddHours(3):yyyy-MM-dd}.xlsx";
     return Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", name);
 });
+// ---- storage folder: every signed claim is also saved to {folder}/{mobile}_{civilID}/ on the server ----
+staff.MapGet("/storage", (HttpContext h, CompanyStore cs) => Results.Ok(new { folder = MyCompany(h, cs).StorageFolder, suggested = "/storage" }));
+staff.MapPut("/storage", (StorageSave r, HttpContext h, CompanyStore cs) =>
+{
+    var c = MyCompany(h, cs);
+    var folder = (r.Folder ?? "").Trim().TrimEnd('/');
+    if (folder.Length == 0 && (r.Folder ?? "").Trim() == "/") folder = "/";
+    if (FolderExport.Check(folder) is { } err) throw new AppError(400, err);
+    c.StorageFolder = folder; cs.Upsert(c);
+    return Results.Ok(new { folder = c.StorageFolder });
+});
+staff.MapPost("/claims/{no}/save-folder", async (string no, HttpContext h, ClaimService svc, CompanyStore cs, CancellationToken ct) =>
+{
+    var c = await svc.RequiredFor(no, Me(h), ct);
+    if (c.SignedAt == null) throw new AppError(409, "The survey is not signed yet.");
+    if (string.IsNullOrWhiteSpace(cs.Get(c.CompanyId)?.StorageFolder)) throw new AppError(400, "No storage folder set. Your company admin can set it in the profile menu → Storage folder.");
+    await svc.ExportToFolderAsync(c, ct);
+    return Results.Ok(new { c.ExportNote });
+});
+staff.MapGet("/claims/{no}/zip", async (string no, HttpContext h, ClaimService svc, IFileStore files, CancellationToken ct) =>
+{
+    var c = await svc.RequiredFor(no, Me(h), ct);
+    var ms = new MemoryStream();
+    using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+    {
+        var dir = FolderExport.FolderName(c);
+        var order = Slots.All.Select(s => s.Key).ToList(); var n = 0;
+        foreach (var p in c.Photos.OrderBy(p => order.IndexOf(p.Slot)))
+        {
+            var full = files.FullPath(p.Path); if (!File.Exists(full)) continue;
+            var safe = new string(p.Label.Select(ch => char.IsLetterOrDigit(ch) ? ch : '-').ToArray()).Trim('-');
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(zip, full, $"{dir}/{c.ClaimNo}_{++n:00}_{safe}{Path.GetExtension(p.Path)}");
+        }
+        if (c.ReportPdfPath != null && File.Exists(files.FullPath(c.ReportPdfPath))) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(zip, files.FullPath(c.ReportPdfPath), $"{dir}/{c.ClaimNo}_report.pdf");
+        else if (c.ReportPath != null && File.Exists(files.FullPath(c.ReportPath))) System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(zip, files.FullPath(c.ReportPath), $"{dir}/{c.ClaimNo}_report.html");
+    }
+    return Results.File(ms.ToArray(), "application/zip", $"{FolderExport.FolderName(c)}_{c.ClaimNo}.zip");
+});
 staff.MapGet("/claims/{no}", async (string no, HttpRequest http, ClaimService svc, CancellationToken ct) =>
 {
     var c = await svc.RequiredFor(no, Me(http.HttpContext), ct);
@@ -519,8 +560,8 @@ staff.MapGet("/claims/{no}", async (string no, HttpRequest http, ClaimService sv
     return Results.Ok(new
     {
         summary = Summary(c), c.Vehicle, c.IncidentDate, c.Findings, c.Checks, c.AiMessage, c.AiReview, c.DetectorName, c.ConsentAt, c.SignedAt, c.ReportHash, c.ErpError, c.ReviewNote,
-        c.Dispute, c.UwNotice, c.CustomerNotice,
-        photos = c.Photos.Select(p => new { p.Id, p.Label, p.ReceivedAt, p.Location, p.Place, p.LiveCamera, p.Quality, p.QualityOverride, url = Url(p.Path, key, c.ClaimNo, p.Id),
+        c.Dispute, c.UwNotice, c.CustomerNotice, c.CivilId, c.CivilIdRead, c.ExportNote, folderName = FolderExport.FolderName(c),
+        photos = c.Photos.Select(p => new { p.Id, p.Label, p.DamagePct, p.ReceivedAt, p.Location, p.Place, p.LiveCamera, p.Quality, p.QualityOverride, url = Url(p.Path, key, c.ClaimNo, p.Id),
             mapLink = p.Location is { } g ? ReportRenderer.MapLink(g) : null }),
         map = ReportRenderer.Map(c.Photos.Where(p => p.Location != null).Select(p => p.Location!)) is { } m ? new { m.Embed, m.Link, spread = Math.Round(m.SpreadM) } : null,
         comparison = c.Comparison is not { } cm ? null : new
@@ -768,6 +809,7 @@ public sealed record ProfileSave(string? FullName, string? Username, string? Ema
 public sealed record ErpConfigRequest(string Provider, OdooOptions? Odoo, string? ApiKey);
 public partial class Program;
 
+public sealed record StorageSave(string? Folder);
 public sealed record LoginRequest(string? Login, string? Password);
 public sealed record PasswordChange(string? Current, string? New);
 public sealed record CompanySave(string? Name, string? NameAr, string? ContactEmail);

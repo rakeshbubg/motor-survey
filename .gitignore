@@ -21,3 +21,6 @@ src/MotorSurvey.Web/data/users.json
 *.lic
 .env
 src/MotorSurvey.Web/data/avatars/
+
+# claim photos/reports saved by the storage-folder feature
+deploy/storage/

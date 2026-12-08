@@ -12,7 +12,7 @@ namespace MotorSurvey.Web.Services;
 public sealed class ClaimService(
     IClaimStore store, IFileStore files, ErpRegistry erps, CompanyStore companies, IDamageDetector detector, ILinkSender sender, IUwNotifier uw,
     AnalysisQueue queue, ReportRenderer reports, ReportBuilder builder, IOptions<SurveyOptions> opt, JsonSerializerOptions json,
-    TimeProvider clock, ILogger<ClaimService> log)
+    TimeProvider clock, ILogger<ClaimService> log, FolderExport export)
 {
     private readonly SurveyOptions _o = opt.Value;
     private DateTimeOffset Now => clock.GetUtcNow();
@@ -31,6 +31,7 @@ public sealed class ClaimService(
             IncidentDate = req.IncidentDate, Handler = string.IsNullOrWhiteSpace(req.Handler) ? p.UwHandler : req.Handler!,
             Channel = req.Channel ?? "WhatsApp", CreatedAt = Now,
             CompanyId = co.Id, CompanyName = co.Name, CompanyNameAr = co.NameAr,
+            CivilId = new string((req.CivilId ?? "").Where(char.IsDigit).ToArray()) is { Length: > 0 } cid ? cid : null,
         };
         NewToken(c);
         await store.SaveAsync(c, ct);
@@ -211,6 +212,10 @@ public sealed class ClaimService(
                 if (!string.IsNullOrWhiteSpace(r.PlateText)) c.Vehicle.PlateRead ??= r.PlateText;
                 if (!string.IsNullOrWhiteSpace(r.VinText)) c.Vehicle.VinRead ??= r.VinText;
                 if (!string.IsNullOrWhiteSpace(r.OdometerText)) c.Vehicle.Odometer ??= r.OdometerText;
+                if (!string.IsNullOrWhiteSpace(r.CivilIdText)) c.CivilIdRead = r.CivilIdText;
+                p.DamagePct = Slots.IsDocument(p.Slot) ? null
+                    : r.DamagePct is > 0 ? r.DamagePct
+                    : r.Damages.Count > 0 ? Math.Clamp((int)Math.Round(r.Damages.Sum(d => d.W * d.H) / 0.5 * 100), 1, 100) : (detector.IsReady ? 0 : null);
                 findings.AddRange(r.Damages.Select(d => new Finding
                 {
                     Type = d.Type, Part = d.Part, Confidence = Math.Round(d.Confidence, 3), PhotoId = p.Id, PhotoLabel = p.Label,
@@ -347,6 +352,13 @@ public sealed class ClaimService(
             var ok = N(c.Vehicle.VinRead) == N(c.Vehicle.Vin);
             list.Add(new(ok, ok ? "VIN matches policy" : $"VIN read ({c.Vehicle.VinRead}) differs from policy"));
         }
+        if (!string.IsNullOrEmpty(c.CivilIdRead) && !string.IsNullOrEmpty(c.CivilId))
+        {
+            var ok = c.CivilIdRead == c.CivilId;
+            list.Add(new(ok, ok ? "Civil ID on the card matches the claim" : $"Civil ID on the card ({c.CivilIdRead}) differs from the claim ({c.CivilId})"));
+        }
+        else if (c.Photos.Any(p => p.Slot == "civil") && string.IsNullOrEmpty(c.CivilIdRead) && c.AiStatus == "ok")
+            list.Add(new(null, "Civil ID number could not be read from the card photo: check it"));
         var gps = c.Photos.Count(p => p.Location != null);
         list.Add(new(gps == c.Photos.Count, gps == c.Photos.Count ? "GPS location on every photo" : $"{c.Photos.Count - gps} photo(s) without GPS location"));
         var pts = c.Photos.Where(p => p.Location != null).Select(p => p.Location!).ToList();
@@ -420,8 +432,30 @@ public sealed class ClaimService(
             var copy = await files.SaveAsync(c.ClaimNo, isPdf ? "report-customer.pdf" : "report-customer.html", new MemoryStream(bytes), ct);
             c.CustomerNotice = await uw.SendCustomerReportAsync(c, files.FullPath(copy), ct);
             await store.SaveAsync(c, ct);
+            await ExportToFolderAsync(c, ct);
         }
         catch (Exception ex) { log.LogError(ex, "After-sign work failed for {Claim}", claimNo); }
+    }
+
+    /// <summary>Copies the photos and reports to the company storage folder (if one is set).</summary>
+    public async Task ExportToFolderAsync(Claim c, CancellationToken ct)
+    {
+        var extra = new List<(string, string)>();
+        if (c.ReportPdfPath != null) extra.Add(("report.pdf", files.FullPath(c.ReportPdfPath)));
+        else if (c.ReportPath != null) extra.Add(("report.html", files.FullPath(c.ReportPath)));
+        var claimDir = c.ReportPath != null ? Path.GetDirectoryName(files.FullPath(c.ReportPath)) : null;
+        foreach (var f in new[] { "report-customer.pdf", "report-customer.html" })
+        {
+            if (claimDir == null) break;
+            var full = Path.Combine(claimDir, f);
+            if (File.Exists(full)) { extra.Add((f, full)); break; }
+        }
+        if (c.SignaturePath != null) extra.Add(("signature.png", files.FullPath(c.SignaturePath)));
+        var note = await export.ExportAsync(c, extra, ct);
+        if (note == null) return;
+        c.ExportFolder = Path.Combine(companies.Get(c.CompanyId)?.StorageFolder ?? "", FolderExport.FolderName(c));
+        c.ExportNote = note;
+        await store.SaveAsync(c, ct);
     }
 
     /// <summary>The customer's copy of the report: a draft before signing, the signed copy for 15 minutes after (it is also emailed).</summary>
@@ -521,7 +555,7 @@ public sealed class ClaimService(
     }
 }
 
-public sealed record NewClaimRequest(string PolicyNo, string? ClaimNo, DateOnly? IncidentDate, string? Handler, string? Channel);
+public sealed record NewClaimRequest(string PolicyNo, string? ClaimNo, DateOnly? IncidentDate, string? Handler, string? Channel, string? CivilId = null);
 public sealed record ConsentRequest(bool Agree, double? Lat, double? Lng, double? Acc, string? Language);
 public sealed record SignRequest(bool Agree, string? SignaturePng, DisputeRequest? Dispute = null, string? Language = null);
 public sealed record DisputeRequest(List<string>? Reasons, string? Note);

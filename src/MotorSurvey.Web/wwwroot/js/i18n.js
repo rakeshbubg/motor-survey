@@ -30,7 +30,10 @@ window.I18N = {
     rl: "Stand at the REAR-LEFT corner, at an angle. Show the rear and the left rear wheel.",
     left: "Stand at the LEFT side (driver side), about 3 m away. Fit front to rear wheel.",
     fl: "Stand at the FRONT-LEFT corner, at an angle. Show the front and the left front wheel.",
-    top: "Hold the phone up high to show the roof.", plate: "Get close to the number plate or VIN so it is readable.",
+    top: "Hold the phone up high to show the roof.", plate: "Get close to the number plate so it is readable.",
+    vin: "Find the chassis number (VIN): bottom corner of the windscreen or the sticker on the driver's door pillar. Get close so all 17 characters are readable.",
+    civil: "Put your Civil ID card flat on a table. Photograph the FRONT, the whole card, with no glare.",
+    civilb: "Turn the Civil ID card over and photograph the BACK, the whole card, with no glare.",
     odo: "Switch on the car and photograph the odometer so the km reading is readable.",
     close: "Get close (30–60 cm) to the damage, slightly from the side so there is no glare." },
   wrongView: "This looks like the {seen}, not the {want}.", aiChecking: "Checking the side and clarity…",
@@ -84,7 +87,7 @@ window.I18N = {
    network: ["Connection problem", "We could not reach the server. Check your connection and try again."]
   },
   retry: "Try again",
-  slots: { front: "Front", fr: "Front-right corner", right: "Right side", rr: "Rear-right corner", rear: "Rear", rl: "Rear-left corner", left: "Left side", fl: "Front-left corner", top: "Top view (hold the phone up high)", plate: "Number plate / VIN", odo: "Odometer", close1: "Damage close-up (or the best side if no damage)", close2: "Damage close-up 2", close3: "Damage close-up 3" }
+  slots: { front: "Front", fr: "Front-right corner", right: "Right side", rr: "Rear-right corner", rear: "Rear", rl: "Rear-left corner", left: "Left side", fl: "Front-left corner", top: "Top view (hold the phone up high)", plate: "Number plate", vin: "Chassis number (VIN)", odo: "Odometer", civil: "Civil ID (front)", civilb: "Civil ID (back, optional)", close1: "Damage close-up (or the best side if no damage)", close2: "Damage close-up 2", close3: "Damage close-up 3" }
  },
  ar: {
   front: "الأمام", brand: "Uni Claims", brandSub: "المعاينة الذاتية للمركبة · {co}", langBtn: "English",
@@ -116,7 +119,10 @@ window.I18N = {
     rl: "قف عند الزاوية الخلفية اليسرى بزاوية مائلة، وأظهر الخلفية والعجلة الخلفية اليسرى.",
     left: "قف عند الجانب الأيسر (جهة السائق) على بعد 3 أمتار، واجعل الجانب من العجلة الأمامية إلى الخلفية.",
     fl: "قف عند الزاوية الأمامية اليسرى بزاوية مائلة، وأظهر الواجهة والعجلة الأمامية اليسرى.",
-    top: "ارفع الهاتف عالياً لإظهار السقف.", plate: "اقترب من لوحة الأرقام أو رقم الهيكل حتى تكون مقروءة.",
+    top: "ارفع الهاتف عالياً لإظهار السقف.", plate: "اقترب من لوحة الأرقام حتى تكون مقروءة.",
+    vin: "ابحث عن رقم الهيكل (الشاصي): أسفل زاوية الزجاج الأمامي أو الملصق على عمود باب السائق. اقترب حتى تكون جميع الأحرف الـ17 مقروءة.",
+    civil: "ضع البطاقة المدنية على طاولة. صوّر الوجه الأمامي للبطاقة كاملة بدون انعكاس.",
+    civilb: "اقلب البطاقة المدنية وصوّر الوجه الخلفي للبطاقة كاملة بدون انعكاس.",
     odo: "شغّل المركبة وصوّر عداد المسافة بحيث تكون القراءة واضحة.",
     close: "اقترب من الضرر (30–60 سم) بزاوية جانبية قليلاً لتجنب الانعكاس." },
   wrongView: "تبدو هذه الصورة لـ {seen} وليست لـ {want}.", aiChecking: "جارٍ التحقق من الجهة والوضوح…",
@@ -170,6 +176,6 @@ window.I18N = {
    network: ["مشكلة في الاتصال", "تعذّر الوصول إلى الخادم. تحقق من اتصالك وحاول مرة أخرى."]
   },
   retry: "إعادة المحاولة",
-  slots: { front: "الأمام", fr: "الزاوية الأمامية اليمنى", right: "الجانب الأيمن", rr: "الزاوية الخلفية اليمنى", rear: "الخلف", rl: "الزاوية الخلفية اليسرى", left: "الجانب الأيسر", fl: "الزاوية الأمامية اليسرى", top: "منظر علوي (ارفع الهاتف عالياً)", plate: "لوحة الأرقام / رقم الهيكل", odo: "عداد المسافة", close1: "صورة قريبة للضرر (أو أفضل جانب إن لم يوجد ضرر)", close2: "صورة قريبة للضرر 2", close3: "صورة قريبة للضرر 3" }
+  slots: { front: "الأمام", fr: "الزاوية الأمامية اليمنى", right: "الجانب الأيمن", rr: "الزاوية الخلفية اليمنى", rear: "الخلف", rl: "الزاوية الخلفية اليسرى", left: "الجانب الأيسر", fl: "الزاوية الأمامية اليسرى", top: "منظر علوي (ارفع الهاتف عالياً)", plate: "لوحة الأرقام", vin: "رقم الهيكل (الشاصي)", odo: "عداد المسافة", civil: "البطاقة المدنية (الأمام)", civilb: "البطاقة المدنية (الخلف، اختياري)", close1: "صورة قريبة للضرر (أو أفضل جانب إن لم يوجد ضرر)", close2: "صورة قريبة للضرر 2", close3: "صورة قريبة للضرر 3" }
  }
 };

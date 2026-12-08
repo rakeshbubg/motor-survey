@@ -330,7 +330,7 @@
     let same = 0; for (let i = 0; i < w * h; i++) if (Math.abs(g[i] - med) < 14) same++;
     // black frame / covered lens anywhere; "camera off" placeholder (one flat colour) only on whole-car positions,
     // because a close-up of a plain panel, the plate or the odometer can legitimately be mostly one colour
-    const wholeCar = slot && !/^(close|plate|odo)/.test(slot.key);
+    const wholeCar = slot && !/^(close|plate|odo|vin|civil)/.test(slot.key);
     if (mean < 14 || (wholeCar && same / (w * h) > .92)) return ['blank'];
     for (let y = 1; y < h - 1; y++) for (let xx = 1; xx < w - 1; xx++) { const i = y * w + xx, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]; m += l; m2 += l * l; n++; }
     const sharp = n ? m2 / n - (m / n) ** 2 : 0, issues = [];
@@ -392,7 +392,7 @@
   }
 
   const VIEW_KEY = { 'front': 'front', 'front-right corner': 'fr', 'right side': 'right', 'rear-right corner': 'rr', 'rear': 'rear', 'rear-left corner': 'rl',
-    'left side': 'left', 'front-left corner': 'fl', 'roof': 'top', 'number plate': 'plate', 'vin': 'plate', 'odometer': 'odo' };
+    'left side': 'left', 'front-left corner': 'fl', 'roof': 'top', 'number plate': 'plate', 'vin': 'vin', 'odometer': 'odo', 'civil id card': 'civil' };
   const viewName = v => { const k = VIEW_KEY[String(v || '').toLowerCase()]; const sl = k && (D.slots || []).find(x => x.key === k); return sl ? slotName(sl) : v; };
   /** Ask the server's AI: is this the right side, and clear enough to see small damage? (skipped if no AI or slow) */
   async function aiCheck(slot, blob) {

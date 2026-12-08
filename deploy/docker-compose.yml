@@ -30,7 +30,7 @@ services:
       Messaging__Twilio__WhatsAppContentVars: ${TWILIO_WHATSAPP_CONTENT_VARS:-1=name;2=link}
       Ai__Gemini__ApiKey: ${GEMINI_API_KEY:-}
       Ai__Gemini__Model: ${GEMINI_MODEL:-gemini-3.5-flash}
-    volumes: [ "./data:/data" ]
+    volumes: [ "./data:/data", "./storage:/storage" ]
   caddy:
     image: caddy:2
     restart: unless-stopped

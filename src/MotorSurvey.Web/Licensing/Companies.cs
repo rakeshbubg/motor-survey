@@ -19,6 +19,8 @@ public sealed class Company
     public double PhotoDistanceM { get; set; } = 5;
     /// <summary>True once an admin has saved the distance (older records with the old 3 m default move to 5 m).</summary>
     public bool DistanceChosen { get; set; }
+    /// <summary>Server folder where each signed claim's photos and reports are also saved, in a sub-folder mobile_civilID. Empty = off.</summary>
+    public string StorageFolder { get; set; } = "";
     public string LicenseKey { get; set; } = "";
     public DateOnly LicenseIssued { get; set; }
     public DateOnly LicenseExpires { get; set; }
